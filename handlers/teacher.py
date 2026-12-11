@@ -286,11 +286,20 @@ async def task_type(cb: CallbackQuery, state: FSMContext):
 @router.message(NewTask.title, F.text)
 async def task_title(m: Message, state: FSMContext):
     title = " ".join(m.text.split())
-    if not 3 <= len(title) <= 80:
-        await m.answer("❗ Nom 3–80 belgi bo'lsin. Qayta yozing:")
+    if len(title) < 3:
+        await m.answer("❗ Nom kamida 3 belgi bo'lsin. Qayta yozing:")
         return
     data = await state.get_data()
     t = data["type"]
+    if len(title) > 80:
+        # Uzun matn yuborilgan: uni topshiriq matni sifatida olamiz, nomni qisqartiramiz
+        short = title[:60].rsplit(" ", 1)[0] + "…"
+        await state.update_data(title=short, content=[m.text])
+        await state.set_state(NewTask.content)
+        await m.answer(f"ℹ️ Matn uzun bo'lgani uchun topshiriq matni sifatida qabul qilindi.\n"
+                       f"Nomi: <b>{esc(short)}</b>\n\nYana matn qo'shishingiz yoki <b>✅ Tayyor</b> ni bosishingiz mumkin.",
+                       reply_markup=DONE_KB)
+        return
     await state.update_data(title=title)
     await state.set_state(NewTask.content)
     prompts = {
