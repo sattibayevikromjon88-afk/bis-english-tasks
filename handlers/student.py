@@ -80,6 +80,15 @@ async def send_audio(message: Message, a):
         await message.answer_audio(fid)
 
 
+async def send_image(message: Message, a, caption=None):
+    if not a["image_file_id"]:
+        return
+    if a["image_kind"] == "document":
+        await message.answer_document(a["image_file_id"], caption=caption)
+    else:
+        await message.answer_photo(a["image_file_id"], caption=caption)
+
+
 def result_text(a, sub):
     lines = []
     if sub["status"] == "graded":
@@ -117,11 +126,16 @@ async def open_assignment(cb: CallbackQuery, state: FSMContext):
         return
 
     if t == "speaking":
+        await send_image(cb.message, a)
         await cb.message.answer(f"{head}\n\n{esc(a['content'])}",
                                 reply_markup=kb.ik([("🎙 Javob yuborish", f"rec:{a['id']}")]))
     elif t == "writing":
-        await cb.message.answer(f"{head}\n\n{esc(a['content'])}",
-                                reply_markup=kb.ik([("✍️ Javob yozish", f"wr:{a['id']}")]))
+        await send_image(cb.message, a)
+        title = a["title"].lower()
+        words = "\n\n📏 Kamida 150 so'z yozing, vaqt: 20 daqiqa." if title.startswith("task 1") else (
+            "\n\n📏 Kamida 250 so'z yozing, vaqt: 40 daqiqa." if title.startswith("task 2") else "")
+        await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}{words}",
+                          reply_markup=kb.ik([("✍️ Javob yozish", f"wr:{a['id']}")]))
     elif t == "reading":
         await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}")
         n = len(json.loads(a["questions_json"]))

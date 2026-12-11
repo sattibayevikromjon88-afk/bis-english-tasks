@@ -37,6 +37,8 @@ class AddGroup(StatesGroup):
 
 
 class NewTask(StatesGroup):
+    wtask = State()
+    image = State()
     title = State()
     content = State()
     audio = State()
@@ -276,11 +278,34 @@ async def task_type(cb: CallbackQuery, state: FSMContext):
     t = cb.data.split(":")[1]
     await cb.answer()
     await state.clear()
-    await state.set_state(NewTask.title)
     await state.update_data(type=t, content=[], questions=[])
-    hint = "Masalan: <i>Writing Task 2 – Technology</i>" if t == "writing" else "Masalan: <i>Part 1 – Hometown</i>"
-    await cb.message.answer(f"{kb.ICONS[t]} <b>{kb.TYPE_NAMES[t]}</b>\nTopshiriq <b>nomini</b> yozing. {hint}\n"
-                            "Bekor qilish: /cancel")
+    if t == "writing":
+        await state.set_state(NewTask.wtask)
+        await cb.message.answer("✍️ <b>Writing</b> — qaysi bo'lim?\nBekor qilish: /cancel", reply_markup=kb.ik(
+            [("📊 Task 1 (grafik / jadval / xat)", "nt_w:1")],
+            [("📝 Task 2 (esse)", "nt_w:2")]))
+        return
+    await state.set_state(NewTask.title)
+    await cb.message.answer(f"{kb.ICONS[t]} <b>{kb.TYPE_NAMES[t]}</b>\nTopshiriq <b>nomini</b> yozing. "
+                            "Masalan: <i>Part 1 – Hometown</i>\nBekor qilish: /cancel")
+
+
+@router.callback_query(NewTask.wtask, F.data.startswith("nt_w:"))
+async def task_writing_part(cb: CallbackQuery, state: FSMContext):
+    part = cb.data.split(":")[1]
+    await cb.answer()
+    await state.update_data(wtask=part)
+    await state.set_state(NewTask.title)
+    example = "Line graph – Internet users" if part == "1" else "Printed books"
+    await cb.message.edit_text(f"✍️ <b>Writing Task {part}</b>\nTopshiriq <b>qisqa nomini</b> yozing.\n"
+                               f"Masalan: <i>{example}</i>\nBekor qilish: /cancel")
+
+
+def _full_title(data, title):
+    part = data.get("wtask")
+    if data["type"] == "writing" and part and not title.lower().startswith("task"):
+        return f"Task {part} – {title}"
+    return title
 
 
 @router.message(NewTask.title, F.text)
@@ -293,18 +318,18 @@ async def task_title(m: Message, state: FSMContext):
     t = data["type"]
     if len(title) > 80:
         # Uzun matn yuborilgan: uni topshiriq matni sifatida olamiz, nomni qisqartiramiz
-        short = title[:60].rsplit(" ", 1)[0] + "…"
+        short = _full_title(data, title[:60].rsplit(" ", 1)[0] + "…")
         await state.update_data(title=short, content=[m.text])
         await state.set_state(NewTask.content)
         await m.answer(f"ℹ️ Matn uzun bo'lgani uchun topshiriq matni sifatida qabul qilindi.\n"
                        f"Nomi: <b>{esc(short)}</b>\n\nYana matn qo'shishingiz yoki <b>✅ Tayyor</b> ni bosishingiz mumkin.",
                        reply_markup=DONE_KB)
         return
-    await state.update_data(title=title)
+    await state.update_data(title=_full_title(data, title))
     await state.set_state(NewTask.content)
     prompts = {
         "speaking": "Speaking <b>savol(lar)</b>ini yozing:",
-        "writing": "Writing <b>topshiriq matnini</b> yozing (Task 1 yoki Task 2 savoli):",
+        "writing": "Writing <b>savol matnini</b> yozing:",
         "reading": "Reading <b>matnini (passage)</b> yuboring. Uzun bo'lsa bir necha xabarga bo'lib yuboring:",
         "listening": "Ko'rsatma matnini yozing (kerak bo'lmasa <code>-</code> yozing):",
     }
@@ -333,8 +358,41 @@ async def task_content_done(cb: CallbackQuery, state: FSMContext):
         await cb.message.answer("🎧 Endi <b>audio faylni</b> yuboring (mp3 yoki ovozli xabar):")
     elif t == "reading":
         await ask_questions(cb.message, state)
+    elif t == "writing":
+        await state.set_state(NewTask.image)
+        need = "Task 1 uchun grafik / jadval / diagramma" if data.get("wtask") == "1" else "Kerak bo'lsa"
+        await cb.message.answer(f"🖼 {need} <b>rasmini</b> yuboring.\nRasm kerak bo'lmasa tugmani bosing:",
+                                reply_markup=kb.ik([("⏭ Rasmsiz davom etish", "nt_noimg")]))
     else:
         await ask_target(cb.message, state)
+
+
+@router.message(NewTask.image, F.photo)
+async def task_image(m: Message, state: FSMContext):
+    await state.update_data(image_file_id=m.photo[-1].file_id)
+    await m.answer("✅ Rasm qabul qilindi.")
+    await ask_target(m, state)
+
+
+@router.message(NewTask.image, F.document)
+async def task_image_doc(m: Message, state: FSMContext):
+    if not (m.document.mime_type or "").startswith("image/"):
+        await m.answer("❗ Bu rasm emas. Rasm (JPG/PNG) yuboring yoki <b>⏭ Rasmsiz davom etish</b> ni bosing.")
+        return
+    await state.update_data(image_file_id=m.document.file_id, image_kind="document")
+    await m.answer("✅ Rasm qabul qilindi.")
+    await ask_target(m, state)
+
+
+@router.callback_query(NewTask.image, F.data == "nt_noimg")
+async def task_no_image(cb: CallbackQuery, state: FSMContext):
+    await cb.answer()
+    await ask_target(cb.message, state)
+
+
+@router.message(NewTask.image)
+async def task_image_wrong(m: Message):
+    await m.answer("❗ Iltimos, rasm yuboring yoki <b>⏭ Rasmsiz davom etish</b> ni bosing.")
 
 
 async def ask_questions(message: Message, state: FSMContext):
@@ -449,6 +507,7 @@ async def publish(event, state: FSMContext, target, group, student_ids):
     aid = db.create_assignment(
         t, data["title"], "\n\n".join(data["content"]), event.from_user.id, max_score,
         questions=questions, audio_file_id=data.get("audio_file_id"), audio_kind=data.get("audio_kind"),
+        image_file_id=data.get("image_file_id"), image_kind=data.get("image_kind", "photo"),
         target_type=target, target_group_id=group["id"] if group else None, target_student_ids=student_ids)
     await state.clear()
     a = db.get_assignment(aid)
@@ -499,6 +558,11 @@ async def check_open(cb: CallbackQuery, state: FSMContext):
         if sub["voice_file_id"]:
             await cb.message.answer_voice(sub["voice_file_id"])
     elif sub["type"] == "writing":
+        if sub["image_file_id"]:
+            if sub["image_kind"] == "document":
+                await cb.message.answer_document(sub["image_file_id"])
+            else:
+                await cb.message.answer_photo(sub["image_file_id"])
         await answer_long(cb.message, head + f"\n\n❓ <i>{esc(sub['content'][:1500])}</i>\n\n"
                           f"📝 <b>Javob:</b>\n{esc(sub['text_answer'] or '')}")
     else:

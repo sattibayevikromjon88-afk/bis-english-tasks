@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS assignments(
     content TEXT NOT NULL,
     audio_file_id TEXT,
     audio_kind TEXT,
+    image_file_id TEXT,
+    image_kind TEXT,
     questions_json TEXT,
     max_score REAL NOT NULL,
     target_type TEXT NOT NULL DEFAULT 'all',
@@ -105,6 +107,10 @@ def init_db():
     with closing(_conn()) as conn:
         with conn:
             conn.executescript(SCHEMA)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(assignments)")}
+            for col in ("image_file_id", "image_kind"):  # eski bazani yangilash
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE assignments ADD COLUMN {col} TEXT")
     if not q("SELECT id FROM groups LIMIT 1", one=True):
         x("INSERT INTO groups(name, created_at) VALUES(?,?)", ("Umumiy", now()))
 
@@ -211,12 +217,12 @@ def student_summary(student_id):
 
 # ---------- Topshiriqlar ----------
 def create_assignment(a_type, title, content, creator_tg, max_score, questions=None,
-                      audio_file_id=None, audio_kind=None, target_type="all",
+                      audio_file_id=None, audio_kind=None, image_file_id=None, image_kind=None, target_type="all",
                       target_group_id=None, target_student_ids=()):
     aid = x(
-        "INSERT INTO assignments(type,title,content,audio_file_id,audio_kind,questions_json,max_score,"
-        "target_type,target_group_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-        (a_type, title, content, audio_file_id, audio_kind,
+        "INSERT INTO assignments(type,title,content,audio_file_id,audio_kind,image_file_id,image_kind,questions_json,"
+        "max_score,target_type,target_group_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (a_type, title, content, audio_file_id, audio_kind, image_file_id, image_kind,
          json.dumps(questions, ensure_ascii=False) if questions else None,
          max_score, target_type, target_group_id, creator_tg, now()),
     )
@@ -267,6 +273,7 @@ def get_submission(assignment_id, student_id):
 def get_submission_full(sub_id):
     return q(
         "SELECT s.*, a.type, a.title, a.content, a.questions_json, a.max_score AS a_max, "
+        "a.image_file_id, a.image_kind, "
         "st.full_name, st.login, st.telegram_id AS st_tg, sc.score, sc.max_score AS sc_max "
         "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
         "JOIN students st ON st.id=s.student_id LEFT JOIN scores sc ON sc.submission_id=s.id "
