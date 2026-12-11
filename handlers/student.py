@@ -1,0 +1,367 @@
+"""O'quvchi bo'limlari: Speaking, Reading, Listening, Writing, natijalar, profil."""
+import json
+
+from aiogram import Router, F
+from aiogram.filters import BaseFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message
+
+import database as db
+import keyboards as kb
+from notify import notify_teachers, answer_long
+from utils import esc, fmt_score, split_text
+
+router = Router()
+
+
+class IsStudent(BaseFilter):
+    """Faqat tasdiqlangan o'quvchilar o'tadi."""
+
+    async def __call__(self, event) -> bool:
+        s = db.get_student_by_tg(event.from_user.id)
+        return bool(s and s["status"] == "approved")
+
+
+router.message.filter(F.chat.type == "private", IsStudent())
+router.callback_query.filter(IsStudent())
+
+
+class Speak(StatesGroup):
+    voice = State()
+
+
+class Write(StatesGroup):
+    text = State()
+
+
+class Quiz(StatesGroup):
+    active = State()
+
+
+def me(event):
+    return db.get_student_by_tg(event.from_user.id)
+
+
+def status_icon(sub):
+    if not sub:
+        return "⏳"
+    return "✅" if sub["status"] == "graded" else "📨"
+
+
+# ------------------------------------------------------------------ Bo'limlar
+@router.message(F.text.in_(kb.SECTIONS.keys()))
+async def section_list(m: Message, state: FSMContext):
+    await state.clear()
+    student = me(m)
+    a_type = kb.SECTIONS[m.text]
+    rows = db.visible_assignments(student, a_type)
+    if not rows:
+        await m.answer(f"{kb.ICONS[a_type]} Hozircha {kb.TYPE_NAMES[a_type]} topshiriqlari yo'q.")
+        return
+    buttons = []
+    for a in rows:
+        icon = status_icon(db.get_submission(a["id"], student["id"]))
+        buttons.append([(f"{icon} {a['title'][:40]}", f"a:{a['id']}")])
+    await m.answer(f"{kb.ICONS[a_type]} <b>{kb.TYPE_NAMES[a_type]}</b> topshiriqlari:\n"
+                   "⏳ topshirilmagan · 📨 tekshirilmoqda · ✅ baholangan",
+                   reply_markup=kb.ik(*buttons))
+
+
+async def send_audio(message: Message, a):
+    if not a["audio_file_id"]:
+        return
+    fid, kind = a["audio_file_id"], a["audio_kind"]
+    if kind == "voice":
+        await message.answer_voice(fid)
+    elif kind == "document":
+        await message.answer_document(fid)
+    else:
+        await message.answer_audio(fid)
+
+
+def result_text(a, sub):
+    lines = []
+    if sub["status"] == "graded":
+        full = db.get_submission_full(sub["id"])
+        lines.append(f"✅ <b>Ball:</b> {fmt_score(full['score'], full['sc_max'])}")
+        fb = db.get_feedback(sub["id"])
+        if fb:
+            lines.append(f"💬 <b>O'qituvchi izohi:</b>\n{esc(fb)}")
+    else:
+        lines.append("📨 Javobingiz yuborilgan. O'qituvchi tekshirmoqda…")
+    return "\n".join(lines)
+
+
+@router.callback_query(F.data.startswith("a:"))
+async def open_assignment(cb: CallbackQuery, state: FSMContext):
+    await state.clear()
+    student = me(cb)
+    a = db.get_assignment(int(cb.data.split(":")[1]))
+    if not a or not db.can_access(student, a):
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    await cb.answer()
+    t = a["type"]
+    head = f"{kb.ICONS[t]} <b>{esc(a['title'])}</b>"
+    sub = db.get_submission(a["id"], student["id"])
+
+    if sub:
+        text = head + "\n\n" + result_text(a, sub)
+        if t == "writing" and sub["text_answer"]:
+            text += f"\n\n📝 <b>Sizning javobingiz:</b>\n{esc(sub['text_answer'][:3000])}"
+        markup = None
+        if t in ("reading", "listening"):
+            markup = kb.ik([("🔍 Xatolarni ko'rish", f"rev:{sub['id']}")])
+        await answer_long(cb.message, text, reply_markup=markup)
+        return
+
+    if t == "speaking":
+        await cb.message.answer(f"{head}\n\n{esc(a['content'])}",
+                                reply_markup=kb.ik([("🎙 Javob yuborish", f"rec:{a['id']}")]))
+    elif t == "writing":
+        await cb.message.answer(f"{head}\n\n{esc(a['content'])}",
+                                reply_markup=kb.ik([("✍️ Javob yozish", f"wr:{a['id']}")]))
+    elif t == "reading":
+        await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}")
+        n = len(json.loads(a["questions_json"]))
+        await cb.message.answer(f"❓ Savollar soni: {n}. Matnni o'qib bo'lgach boshlang.",
+                                reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
+    elif t == "listening":
+        await cb.message.answer(head)
+        await send_audio(cb.message, a)
+        if a["content"] and a["content"].strip() != "-":
+            await cb.message.answer(esc(a["content"]))
+        n = len(json.loads(a["questions_json"]))
+        await cb.message.answer(f"❓ Savollar soni: {n}. Audioni tinglab bo'lgach boshlang.",
+                                reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
+
+
+# ------------------------------------------------------------------ Speaking
+@router.callback_query(F.data.startswith("rec:"))
+async def speak_start(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    a = db.get_assignment(int(cb.data.split(":")[1]))
+    if not a or a["type"] != "speaking" or not db.can_access(student, a):
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    if db.get_submission(a["id"], student["id"]):
+        await cb.answer("Siz allaqachon topshirgansiz.", show_alert=True)
+        return
+    await cb.answer()
+    await state.set_state(Speak.voice)
+    await state.update_data(aid=a["id"])
+    await cb.message.answer("🎙 Endi <b>ovozli xabar</b> (voice) yuboring.\nBekor qilish: /cancel")
+
+
+@router.message(Speak.voice, F.voice)
+async def speak_voice(m: Message, state: FSMContext):
+    student = me(m)
+    data = await state.get_data()
+    a = db.get_assignment(data["aid"])
+    if not a or not db.can_access(student, a):
+        await state.clear()
+        await m.answer("Topshiriq topilmadi.")
+        return
+    if m.voice.duration < 3:
+        await m.answer("❗ Ovoz juda qisqa (3 soniyadan kam). Qayta yozib yuboring.")
+        return
+    try:
+        sid = db.create_submission(a["id"], student["id"], voice_file_id=m.voice.file_id)
+    except ValueError as e:
+        await state.clear()
+        await m.answer(str(e))
+        return
+    await state.clear()
+    await m.answer("✅ Javobingiz yuborildi! O'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
+    await notify_teachers(
+        m.bot, f"🎤 <b>Yangi Speaking javob</b>\n👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
+        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+
+
+@router.message(Speak.voice)
+async def speak_wrong(m: Message):
+    await m.answer("❗ Iltimos, mikrofon tugmasini bosib <b>ovozli xabar</b> yuboring.")
+
+
+# ------------------------------------------------------------------ Writing
+@router.callback_query(F.data.startswith("wr:"))
+async def write_start(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    a = db.get_assignment(int(cb.data.split(":")[1]))
+    if not a or a["type"] != "writing" or not db.can_access(student, a):
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    if db.get_submission(a["id"], student["id"]):
+        await cb.answer("Siz allaqachon topshirgansiz.", show_alert=True)
+        return
+    await cb.answer()
+    await state.set_state(Write.text)
+    await state.update_data(aid=a["id"])
+    await cb.message.answer("✍️ Javobingizni <b>bitta xabar</b> qilib yozing (4000 belgigacha).\n"
+                            "Bekor qilish: /cancel")
+
+
+@router.message(Write.text, F.text)
+async def write_text(m: Message, state: FSMContext):
+    student = me(m)
+    data = await state.get_data()
+    a = db.get_assignment(data["aid"])
+    if not a or not db.can_access(student, a):
+        await state.clear()
+        await m.answer("Topshiriq topilmadi.")
+        return
+    words = len(m.text.split())
+    if words < 10:
+        await m.answer(f"❗ Javob juda qisqa ({words} so'z). Kamida 10 so'z yozing.")
+        return
+    try:
+        sid = db.create_submission(a["id"], student["id"], text_answer=m.text[:4000])
+    except ValueError as e:
+        await state.clear()
+        await m.answer(str(e))
+        return
+    await state.clear()
+    await m.answer(f"✅ Javobingiz yuborildi! ({words} so'z)\nO'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
+    await notify_teachers(
+        m.bot, f"✍️ <b>Yangi Writing javob</b>\n👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
+        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+
+
+@router.message(Write.text)
+async def write_wrong(m: Message):
+    await m.answer("❗ Iltimos, javobni oddiy matn ko'rinishida yozing.")
+
+
+# ------------------------------------------------------------------ Reading / Listening testi
+def render_question(i, total, q):
+    opts = "\n".join(f"<b>{'ABCD'[k]})</b> {esc(o)}" for k, o in enumerate(q["o"]))
+    return f"<b>Savol {i + 1}/{total}</b>\n\n{esc(q['q'])}\n\n{opts}"
+
+
+def answer_kb(i):
+    return kb.ik([(L, f"qa:{i}:{k}") for k, L in enumerate("ABCD")])
+
+
+@router.callback_query(F.data.startswith("qs:"))
+async def quiz_start(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    a = db.get_assignment(int(cb.data.split(":")[1]))
+    if not a or a["type"] not in ("reading", "listening") or not db.can_access(student, a):
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    if db.get_submission(a["id"], student["id"]):
+        await cb.answer("Siz allaqachon topshirgansiz.", show_alert=True)
+        return
+    questions = json.loads(a["questions_json"])
+    await cb.answer()
+    await state.set_state(Quiz.active)
+    await state.update_data(aid=a["id"], idx=0, answers=[])
+    await cb.message.answer(render_question(0, len(questions), questions[0]), reply_markup=answer_kb(0))
+
+
+@router.callback_query(Quiz.active, F.data.startswith("qa:"))
+async def quiz_answer(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    _, i, opt = cb.data.split(":")
+    data = await state.get_data()
+    if int(i) != data["idx"]:
+        await cb.answer()
+        return
+    a = db.get_assignment(data["aid"])
+    if not a or not db.can_access(student, a):
+        await state.clear()
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    questions = json.loads(a["questions_json"])
+    answers = data["answers"] + [int(opt)]
+    idx = data["idx"] + 1
+    await cb.answer()
+    if idx < len(questions):
+        await state.update_data(idx=idx, answers=answers)
+        await cb.message.edit_text(render_question(idx, len(questions), questions[idx]),
+                                   reply_markup=answer_kb(idx))
+        return
+    # Test tugadi
+    await state.clear()
+    correct = sum(1 for q, ans in zip(questions, answers) if q["a"] == ans)
+    try:
+        sid = db.create_submission(a["id"], student["id"], answers=answers, status="graded")
+    except ValueError as e:
+        await cb.message.edit_text(str(e))
+        return
+    db.save_score(sid, correct, len(questions), graded_by=None)
+    percent = round(correct * 100 / len(questions))
+    await cb.message.edit_text(
+        f"🏁 <b>Test tugadi!</b>\n\n✅ To'g'ri: <b>{correct}/{len(questions)}</b> ({percent}%)",
+        reply_markup=kb.ik([("🔍 Xatolarni ko'rish", f"rev:{sid}")]) if correct < len(questions) else None)
+
+
+@router.callback_query(F.data.startswith("rev:"))
+async def review_mistakes(cb: CallbackQuery):
+    student = me(cb)
+    full = db.get_submission_full(int(cb.data.split(":")[1]))
+    if not full or full["student_id"] != student["id"] or not full["questions_json"]:
+        await cb.answer("Topilmadi.", show_alert=True)
+        return
+    await cb.answer()
+    questions = json.loads(full["questions_json"])
+    answers = json.loads(full["answers_json"] or "[]")
+    blocks = []
+    for n, (q, ans) in enumerate(zip(questions, answers), 1):
+        if q["a"] != ans:
+            blocks.append(
+                f"<b>{n}. {esc(q['q'])}</b>\n❌ Sizning javobingiz: {'ABCD'[ans]}) {esc(q['o'][ans])}\n"
+                f"✅ To'g'ri javob: {'ABCD'[q['a']]}) {esc(q['o'][q['a']])}")
+    if not blocks:
+        await cb.message.answer("🎉 Xato yo'q! Hammasi to'g'ri.")
+        return
+    await answer_long(cb.message, "🔍 <b>Xatolar ustida ishlash:</b>\n\n" + "\n\n".join(blocks))
+
+
+# ------------------------------------------------------------------ Natijalar
+@router.message(F.text == kb.BTN_RESULTS)
+async def my_results(m: Message, state: FSMContext):
+    await state.clear()
+    student = me(m)
+    rows = db.student_results(student["id"])
+    if not rows:
+        await m.answer("📊 Hozircha natijalar yo'q. Avval topshiriq bajaring.")
+        return
+    buttons = []
+    for r in rows:
+        score = fmt_score(r["score"], r["max_score"]) if r["score"] is not None else "tekshirilmoqda"
+        buttons.append([(f"{kb.ICONS[r['type']]} {r['title'][:25]} — {score}", f"r:{r['id']}")])
+    s = db.student_summary(student["id"])
+    avg = f"\n📈 O'rtacha: <b>{s['avg']:.0f}%</b>" if s["avg"] is not None else ""
+    await m.answer(f"📊 <b>Mening natijalarim</b>\nTopshirilgan: {s['count']}{avg}", reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data.startswith("r:"))
+async def result_detail(cb: CallbackQuery):
+    student = me(cb)
+    full = db.get_submission_full(int(cb.data.split(":")[1]))
+    if not full or full["student_id"] != student["id"]:  # boshqaning natijasini ko'ra olmaydi
+        await cb.answer("Topilmadi.", show_alert=True)
+        return
+    await cb.answer()
+    t = full["type"]
+    text = f"{kb.ICONS[t]} <b>{esc(full['title'])}</b>\n🗓 {full['submitted_at']}\n\n"
+    text += result_text(None, full)
+    if t == "writing" and full["text_answer"]:
+        text += f"\n\n📝 <b>Javobingiz:</b>\n{esc(full['text_answer'][:3000])}"
+    markup = kb.ik([("🔍 Xatolarni ko'rish", f"rev:{full['id']}")]) if t in ("reading", "listening") else None
+    await answer_long(cb.message, text, reply_markup=markup)
+
+
+# ------------------------------------------------------------------ Profil
+@router.message(F.text == kb.BTN_PROFILE)
+async def my_profile(m: Message, state: FSMContext):
+    await state.clear()
+    s = me(m)
+    summary = db.student_summary(s["id"])
+    await m.answer(
+        "👤 <b>Mening profilim</b>\n\n"
+        f"Ism: {esc(s['full_name'])}\nLogin: <code>{esc(s['login'])}</code>\n"
+        f"Guruh: {esc(s['group_name'] or '—')}\nTelegram ID: <code>{s['telegram_id']}</code>\n"
+        f"Ro'yxatdan o'tgan sana: {s['registered_at']}\nTopshirilgan topshiriqlar: {summary['count']}")

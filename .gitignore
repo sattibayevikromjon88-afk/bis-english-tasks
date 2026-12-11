@@ -1,0 +1,7 @@
+# Maxfiy sozlamalar (bot tokeni) - GitHub'ga yuklanmaydi
+config.env
+# O'quvchilar bazasi
+data/
+*.db
+__pycache__/
+*.pyc
