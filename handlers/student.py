@@ -201,7 +201,7 @@ async def answer_start(cb: CallbackQuery, state: FSMContext):
     await cb.message.answer(
         "📨 Javobingizni yuboring. Istalgan ko'rinishda bo'lishi mumkin:\n"
         "• harflar: <code>1-A, 2-C, 3-B</code>\n• so'zlar yoki matn\n"
-        "• rasm, fayl, ovozli xabar yoki video\n\n"
+        "• rasm (masalan, daftar surati)\n\n"
         "Bir nechta xabar yuborishingiz mumkin. Tugatgach <b>✅ Javobni yuborish</b> ni bosing.\n"
         "Bekor qilish: /cancel")
 
@@ -217,24 +217,12 @@ async def answer_part(m: Message, state: FSMContext):
             return
         texts.append(m.text)
     else:
-        item = None
-        if m.photo:
-            item = {"kind": "photo", "file_id": m.photo[-1].file_id}
-        elif m.document:
-            item = {"kind": "document", "file_id": m.document.file_id}
-        elif m.voice:
-            item = {"kind": "voice", "file_id": m.voice.file_id}
-        elif m.audio:
-            item = {"kind": "audio", "file_id": m.audio.file_id}
-        elif m.video:
-            item = {"kind": "video", "file_id": m.video.file_id}
-        elif m.video_note:
-            item = {"kind": "video_note", "file_id": m.video_note.file_id}
+        item = {"kind": "photo", "file_id": m.photo[-1].file_id} if m.photo else None
         if not item:
-            await m.answer("❗ Bu turdagi xabar qabul qilinmaydi. Matn, rasm, fayl, ovoz yoki video yuboring.")
+            await m.answer("❗ Faqat matn yoki rasm yuboring.")
             return
         if len(files) >= 10:
-            await m.answer("❗ Ko'pi bilan 10 ta fayl. <b>✅ Javobni yuborish</b> ni bosing.", reply_markup=ANS_SEND_KB)
+            await m.answer("❗ Ko'pi bilan 10 ta rasm. <b>✅ Javobni yuborish</b> ni bosing.", reply_markup=ANS_SEND_KB)
             return
         files.append(item)
         if m.caption:
@@ -244,7 +232,7 @@ async def answer_part(m: Message, state: FSMContext):
         await m.answer("❗ Matn juda uzun (4000 belgidan oshdi). Qisqartiring.", reply_markup=ANS_SEND_KB)
         return
     await state.update_data(texts=texts, files=files)
-    await m.answer(f"📥 Qabul qilindi ({len(texts)} ta matn, {len(files)} ta fayl). "
+    await m.answer(f"📥 Qabul qilindi ({len(texts)} ta matn, {len(files)} ta rasm). "
                    "Yana yuboring yoki <b>✅ Javobni yuborish</b> ni bosing.", reply_markup=ANS_SEND_KB)
 
 
