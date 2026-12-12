@@ -182,6 +182,9 @@ class Answer(StatesGroup):
     any = State()
 
 
+ANS_SEND_KB = kb.ik([("✅ Javobni yuborish", "ans_send")])
+
+
 @router.callback_query(F.data.startswith("ans:"))
 async def answer_start(cb: CallbackQuery, state: FSMContext):
     student = me(cb)
@@ -194,48 +197,85 @@ async def answer_start(cb: CallbackQuery, state: FSMContext):
         return
     await cb.answer()
     await state.set_state(Answer.any)
-    await state.update_data(aid=a["id"])
-    await cb.message.answer("📨 Javobingizni yuboring: <b>matn</b> (masalan <code>1-A, 2-C, 3-True</code>), "
-                            "<b>rasm</b> yoki <b>fayl</b>.\nBekor qilish: /cancel")
-
-
-@router.message(Answer.any, F.text | F.photo | F.document)
-async def answer_receive(m: Message, state: FSMContext):
-    student = me(m)
-    data = await state.get_data()
-    a = db.get_assignment(data["aid"])
-    if not a or not db.can_access(student, a):
-        await state.clear()
-        await m.answer("Topshiriq topilmadi.")
-        return
-    text, fid, kind = None, None, None
-    if m.photo:
-        fid, kind, text = m.photo[-1].file_id, "photo", m.caption
-    elif m.document:
-        fid, kind, text = m.document.file_id, "document", m.caption
-    else:
-        text = m.text.strip()
-        if len(text) < 1:
-            await m.answer("❗ Javob bo'sh. Qayta yuboring.")
-            return
-    try:
-        sid = db.create_submission(a["id"], student["id"], text_answer=(text or "")[:4000] or None,
-                                   answer_file_id=fid, answer_kind=kind)
-    except ValueError as e:
-        await state.clear()
-        await m.answer(str(e))
-        return
-    await state.clear()
-    await m.answer("✅ Javobingiz yuborildi! O'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
-    await notify_teachers(
-        m.bot, f"{kb.ICONS[a['type']]} <b>Yangi {kb.TYPE_NAMES[a['type']]} javob</b>\n"
-               f"👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
-        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+    await state.update_data(aid=a["id"], texts=[], files=[])
+    await cb.message.answer(
+        "📨 Javobingizni yuboring. Istalgan ko'rinishda bo'lishi mumkin:\n"
+        "• harflar: <code>1-A, 2-C, 3-B</code>\n• so'zlar yoki matn\n"
+        "• rasm, fayl, ovozli xabar yoki video\n\n"
+        "Bir nechta xabar yuborishingiz mumkin. Tugatgach <b>✅ Javobni yuborish</b> ni bosing.\n"
+        "Bekor qilish: /cancel")
 
 
 @router.message(Answer.any)
-async def answer_wrong(m: Message):
-    await m.answer("❗ Javobni matn, rasm yoki fayl ko'rinishida yuboring.")
+async def answer_part(m: Message, state: FSMContext):
+    data = await state.get_data()
+    texts, files = data.get("texts", []), data.get("files", [])
+    if m.text:
+        if m.text.startswith("/"):
+            await m.answer("Javobni tugatish uchun <b>✅ Javobni yuborish</b> ni bosing yoki /cancel.",
+                           reply_markup=ANS_SEND_KB)
+            return
+        texts.append(m.text)
+    else:
+        item = None
+        if m.photo:
+            item = {"kind": "photo", "file_id": m.photo[-1].file_id}
+        elif m.document:
+            item = {"kind": "document", "file_id": m.document.file_id}
+        elif m.voice:
+            item = {"kind": "voice", "file_id": m.voice.file_id}
+        elif m.audio:
+            item = {"kind": "audio", "file_id": m.audio.file_id}
+        elif m.video:
+            item = {"kind": "video", "file_id": m.video.file_id}
+        elif m.video_note:
+            item = {"kind": "video_note", "file_id": m.video_note.file_id}
+        if not item:
+            await m.answer("❗ Bu turdagi xabar qabul qilinmaydi. Matn, rasm, fayl, ovoz yoki video yuboring.")
+            return
+        if len(files) >= 10:
+            await m.answer("❗ Ko'pi bilan 10 ta fayl. <b>✅ Javobni yuborish</b> ni bosing.", reply_markup=ANS_SEND_KB)
+            return
+        files.append(item)
+        if m.caption:
+            texts.append(m.caption)
+    if sum(len(t) for t in texts) > 4000:
+        texts.pop()
+        await m.answer("❗ Matn juda uzun (4000 belgidan oshdi). Qisqartiring.", reply_markup=ANS_SEND_KB)
+        return
+    await state.update_data(texts=texts, files=files)
+    await m.answer(f"📥 Qabul qilindi ({len(texts)} ta matn, {len(files)} ta fayl). "
+                   "Yana yuboring yoki <b>✅ Javobni yuborish</b> ni bosing.", reply_markup=ANS_SEND_KB)
+
+
+@router.callback_query(Answer.any, F.data == "ans_send")
+async def answer_send(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    data = await state.get_data()
+    texts, files = data.get("texts", []), data.get("files", [])
+    if not texts and not files:
+        await cb.answer("Avval javob yuboring.", show_alert=True)
+        return
+    a = db.get_assignment(data["aid"])
+    if not a or not db.can_access(student, a):
+        await state.clear()
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    try:
+        sid = db.create_submission(a["id"], student["id"], text_answer="\n".join(texts)[:4000] or None,
+                                   answer_file_id=json.dumps(files) if files else None,
+                                   answer_kind="parts" if files else None)
+    except ValueError as e:
+        await state.clear()
+        await cb.answer(str(e), show_alert=True)
+        return
+    await state.clear()
+    await cb.answer()
+    await cb.message.answer("✅ Javobingiz yuborildi! O'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
+    await notify_teachers(
+        cb.bot, f"{kb.ICONS[a['type']]} <b>Yangi {kb.TYPE_NAMES[a['type']]} javob</b>\n"
+                f"👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
+        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
 
 
 # ------------------------------------------------------------------ Speaking

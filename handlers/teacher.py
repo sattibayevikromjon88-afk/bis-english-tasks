@@ -651,10 +651,16 @@ async def check_open(cb: CallbackQuery, state: FSMContext):
     else:
         await answer_long(cb.message, head + f"\n\n📝 <b>Javob:</b>\n{esc(sub['text_answer'] or '(matnsiz)')}")
         if sub["answer_file_id"]:
-            if sub["answer_kind"] == "photo":
-                await cb.message.answer_photo(sub["answer_file_id"])
+            if sub["answer_kind"] == "parts":
+                items = json.loads(sub["answer_file_id"])
             else:
-                await cb.message.answer_document(sub["answer_file_id"])
+                items = [{"kind": sub["answer_kind"] or "document", "file_id": sub["answer_file_id"]}]
+            for it in items:
+                send = {"photo": cb.message.answer_photo, "document": cb.message.answer_document,
+                        "voice": cb.message.answer_voice, "audio": cb.message.answer_audio,
+                        "video": cb.message.answer_video, "video_note": cb.message.answer_video_note
+                        }.get(it["kind"], cb.message.answer_document)
+                await send(it["file_id"])
     status = f"Hozirgi ball: {fmt_score(sub['score'], sub['sc_max'])}\n" if sub["score"] is not None else ""
     await cb.message.answer(status + "Baholash uchun tugmani bosing:",
                             reply_markup=kb.ik([("✍️ Baho va izoh berish", f"gr:{sub['id']}")]))
