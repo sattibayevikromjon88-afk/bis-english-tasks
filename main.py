@@ -38,6 +38,11 @@ async def main():
     dp.include_router(student.router)
     dp.include_router(common.fallback_router)
 
+    import os
+    n = db.q("SELECT COUNT(*) c FROM students", one=True)["c"]
+    print(f"📁 Baza: {config.DB_PATH} (o'quvchilar: {n})")
+    if os.environ.get("RAILWAY_ENVIRONMENT") and not os.environ.get("DB_PATH"):
+        print("⚠️ DIQQAT: Railway'da DB_PATH yo'q! Har deploy'da baza o'chadi. Volume ulang va DB_PATH=/data/bis_english.db qo'ying.")
     me = await bot.get_me()
     print(f"✅ Bot ishga tushdi: @{me.username}")
     print("To'xtatish uchun Pydroid'dagi STOP tugmasini bosing.")
