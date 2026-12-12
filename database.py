@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS assignments(
     audio_kind TEXT,
     image_file_id TEXT,
     image_kind TEXT,
+    media_json TEXT,
     questions_json TEXT,
     max_score REAL NOT NULL,
     target_type TEXT NOT NULL DEFAULT 'all',
@@ -108,7 +109,7 @@ def init_db():
         with conn:
             conn.executescript(SCHEMA)
             cols = {r[1] for r in conn.execute("PRAGMA table_info(assignments)")}
-            for col in ("image_file_id", "image_kind"):  # eski bazani yangilash
+            for col in ("image_file_id", "image_kind", "media_json"):  # eski bazani yangilash
                 if col not in cols:
                     conn.execute(f"ALTER TABLE assignments ADD COLUMN {col} TEXT")
     if not q("SELECT id FROM groups LIMIT 1", one=True):
@@ -217,12 +218,13 @@ def student_summary(student_id):
 
 # ---------- Topshiriqlar ----------
 def create_assignment(a_type, title, content, creator_tg, max_score, questions=None,
-                      audio_file_id=None, audio_kind=None, image_file_id=None, image_kind=None, target_type="all",
+                      audio_file_id=None, audio_kind=None, image_file_id=None, image_kind=None, media=None, target_type="all",
                       target_group_id=None, target_student_ids=()):
     aid = x(
-        "INSERT INTO assignments(type,title,content,audio_file_id,audio_kind,image_file_id,image_kind,questions_json,"
-        "max_score,target_type,target_group_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO assignments(type,title,content,audio_file_id,audio_kind,image_file_id,image_kind,media_json,"
+        "questions_json,max_score,target_type,target_group_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (a_type, title, content, audio_file_id, audio_kind, image_file_id, image_kind,
+         json.dumps(media, ensure_ascii=False) if media else None,
          json.dumps(questions, ensure_ascii=False) if questions else None,
          max_score, target_type, target_group_id, creator_tg, now()),
     )

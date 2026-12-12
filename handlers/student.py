@@ -80,6 +80,28 @@ async def send_audio(message: Message, a):
         await message.answer_audio(fid)
 
 
+async def send_media(message: Message, a):
+    """Topshiriqqa biriktirilgan fayllar va havolalarni yuboradi."""
+    keys = a.keys()
+    raw = a["media_json"] if "media_json" in keys else None
+    if not raw:
+        await send_audio(message, a)  # eski topshiriqlar uchun
+        return
+    links = []
+    for item in json.loads(raw):
+        kind, fid = item["kind"], item.get("file_id")
+        if kind == "link":
+            links.append(item["url"])
+            continue
+        sender = {"audio": message.answer_audio, "voice": message.answer_voice, "video": message.answer_video,
+                  "video_note": message.answer_video_note, "photo": message.answer_photo,
+                  "document": message.answer_document}[kind]
+        await sender(fid)
+    if links:
+        rows = [[(f"🔗 Havola {i}" if len(links) > 1 else "🔗 Havolani ochish", url)] for i, url in enumerate(links, 1)]
+        await message.answer("🔗 Material havolasi:", reply_markup=kb.url_kb(rows))
+
+
 async def send_image(message: Message, a, caption=None):
     if not a["image_file_id"]:
         return
@@ -137,13 +159,15 @@ async def open_assignment(cb: CallbackQuery, state: FSMContext):
         await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}{words}",
                           reply_markup=kb.ik([("✍️ Javob yozish", f"wr:{a['id']}")]))
     elif t == "reading":
-        await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}")
+        has_text = a["content"] and a["content"].strip() != "-"
+        await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}" if has_text else head)
+        await send_media(cb.message, a)
         n = len(json.loads(a["questions_json"]))
         await cb.message.answer(f"❓ Savollar soni: {n}. Matnni o'qib bo'lgach boshlang.",
                                 reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
     elif t == "listening":
         await cb.message.answer(head)
-        await send_audio(cb.message, a)
+        await send_media(cb.message, a)
         if a["content"] and a["content"].strip() != "-":
             await cb.message.answer(esc(a["content"]))
         n = len(json.loads(a["questions_json"]))

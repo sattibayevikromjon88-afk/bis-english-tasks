@@ -1,5 +1,6 @@
 """O'qituvchi paneli. Faqat config.env dagi TEACHER_IDS ruxsat oladi."""
 import json
+import re
 
 from aiogram import Router, F
 from aiogram.filters import BaseFilter
@@ -37,6 +38,7 @@ class AddGroup(StatesGroup):
 
 
 class NewTask(StatesGroup):
+    media = State()
     wtask = State()
     image = State()
     title = State()
@@ -330,8 +332,9 @@ async def task_title(m: Message, state: FSMContext):
     prompts = {
         "speaking": "Speaking <b>savol(lar)</b>ini yozing:",
         "writing": "Writing <b>savol matnini</b> yozing:",
-        "reading": "Reading <b>matnini (passage)</b> yuboring. Uzun bo'lsa bir necha xabarga bo'lib yuboring:",
-        "listening": "Ko'rsatma matnini yozing (kerak bo'lmasa <code>-</code> yozing):",
+        "reading": "Reading <b>matnini (passage)</b> yuboring. Uzun bo'lsa bir necha xabarga bo'lib yuboring.\n"
+                   "Matn PDF/HTML faylda bo'lsa, <code>-</code> yozing (faylni keyingi qadamda yuborasiz):",
+        "listening": "Ko'rsatma matnini yozing (kerak bo'lmasa <code>-</code> yozing). Audio/video keyingi qadamda:",
     }
     await m.answer(prompts[t] + "\nTugatgach <b>✅ Tayyor</b> tugmasini bosing.", reply_markup=DONE_KB)
 
@@ -353,11 +356,8 @@ async def task_content_done(cb: CallbackQuery, state: FSMContext):
         return
     await cb.answer()
     t = data["type"]
-    if t == "listening":
-        await state.set_state(NewTask.audio)
-        await cb.message.answer("🎧 Endi <b>audio faylni</b> yuboring (mp3 yoki ovozli xabar):")
-    elif t == "reading":
-        await ask_questions(cb.message, state)
+    if t in ("listening", "reading"):
+        await ask_media(cb.message, state, t)
     elif t == "writing":
         await state.set_state(NewTask.image)
         need = "Task 1 uchun grafik / jadval / diagramma" if data.get("wtask") == "1" else "Kerak bo'lsa"
@@ -406,22 +406,101 @@ async def ask_questions(message: Message, state: FSMContext):
         "Bir necha xabar yuborishingiz mumkin. Tugatgach <b>✅ Tayyor</b> ni bosing.", reply_markup=DONE_KB)
 
 
-@router.message(NewTask.audio, F.audio | F.voice | F.document)
-async def task_audio(m: Message, state: FSMContext):
-    if m.audio:
-        fid, kind = m.audio.file_id, "audio"
-    elif m.voice:
-        fid, kind = m.voice.file_id, "voice"
+MEDIA_DONE_KB = kb.ik([("✅ Fayllar tayyor", "nt_media_done")])
+URL_RE = re.compile(r"^https?://\S+$", re.IGNORECASE)
+MEDIA_NAMES = {"audio": "🎵 audio", "voice": "🎙 ovozli xabar", "video": "🎬 video", "video_note": "⏺ dumaloq video",
+               "document": "📄 fayl", "photo": "🖼 rasm", "link": "🔗 havola"}
+
+
+async def ask_media(message: Message, state: FSMContext, t: str):
+    await state.set_state(NewTask.media)
+    await state.update_data(media=[])
+    if t == "listening":
+        text = ("🎧 Endi <b>tinglash materialini</b> yuboring:\n"
+                "• audio (mp3) yoki ovozli xabar\n• video (mp4)\n"
+                "• havola (YouTube va h.k.), masalan <code>https://youtu.be/...</code>\n\n"
+                "Bir nechta yuborishingiz mumkin. Tugatgach <b>✅ Fayllar tayyor</b> ni bosing.")
     else:
-        fid, kind = m.document.file_id, "document"
-    await state.update_data(audio_file_id=fid, audio_kind=kind)
-    await m.answer("✅ Audio qabul qilindi.")
-    await ask_questions(m, state)
+        text = ("📎 Reading uchun <b>fayl</b> yuboring (ixtiyoriy):\n"
+                "• PDF yoki HTML fayl\n• rasm\n• havola, masalan <code>https://...</code>\n\n"
+                "Bir nechta yuborishingiz mumkin. Fayl kerak bo'lmasa yoki tugatgach <b>✅ Fayllar tayyor</b> ni bosing.")
+    await message.answer(text, reply_markup=MEDIA_DONE_KB)
 
 
-@router.message(NewTask.audio)
-async def task_audio_wrong(m: Message):
-    await m.answer("❗ Iltimos, audio fayl (mp3) yoki ovozli xabar yuboring.")
+async def _add_media(m: Message, state: FSMContext, item: dict):
+    data = await state.get_data()
+    media = data.get("media", [])
+    if len(media) >= 10:
+        await m.answer("❗ Ko'pi bilan 10 ta fayl/havola qo'shish mumkin. <b>✅ Fayllar tayyor</b> ni bosing.",
+                       reply_markup=MEDIA_DONE_KB)
+        return
+    media.append(item)
+    await state.update_data(media=media)
+    await m.answer(f"✅ Qabul qilindi: {MEDIA_NAMES[item['kind']]} (jami {len(media)} ta).\n"
+                   "Yana yuboring yoki <b>✅ Fayllar tayyor</b> ni bosing.", reply_markup=MEDIA_DONE_KB)
+
+
+@router.message(NewTask.media, F.audio | F.voice | F.video | F.video_note | F.document | F.photo)
+async def task_media_file(m: Message, state: FSMContext):
+    data = await state.get_data()
+    t = data["type"]
+    name = None
+    if m.audio:
+        kind, fid, name = "audio", m.audio.file_id, m.audio.file_name
+    elif m.voice:
+        kind, fid = "voice", m.voice.file_id
+    elif m.video:
+        kind, fid, name = "video", m.video.file_id, m.video.file_name
+    elif m.video_note:
+        kind, fid = "video_note", m.video_note.file_id
+    elif m.photo:
+        kind, fid = "photo", m.photo[-1].file_id
+    else:
+        kind, fid, name = "document", m.document.file_id, m.document.file_name
+        mime = (m.document.mime_type or "").lower()
+        fname = (name or "").lower()
+        if t == "reading" and not (mime in ("application/pdf", "text/html") or mime.startswith("image/")
+                                   or fname.endswith((".pdf", ".html", ".htm", ".docx", ".doc", ".txt"))):
+            await m.answer("❗ Reading uchun PDF, HTML, Word, TXT fayl yoki rasm yuboring.")
+            return
+        if t == "listening" and not (mime.startswith("audio/") or mime.startswith("video/")
+                                     or fname.endswith((".mp3", ".m4a", ".wav", ".ogg", ".mp4", ".mov", ".pdf"))):
+            await m.answer("❗ Listening uchun audio yoki video fayl yuboring.")
+            return
+    if t == "reading" and kind in ("audio", "voice", "video", "video_note"):
+        await m.answer("❗ Reading uchun PDF, HTML fayl, rasm yoki havola yuboring.")
+        return
+    await _add_media(m, state, {"kind": kind, "file_id": fid, "name": name})
+
+
+@router.message(NewTask.media, F.text)
+async def task_media_link(m: Message, state: FSMContext):
+    url = m.text.strip()
+    if not URL_RE.match(url) or len(url) > 1000:
+        await m.answer("❗ Havola <code>https://</code> bilan boshlanishi kerak. Yoki fayl yuboring.",
+                       reply_markup=MEDIA_DONE_KB)
+        return
+    await _add_media(m, state, {"kind": "link", "url": url})
+
+
+@router.message(NewTask.media)
+async def task_media_wrong(m: Message):
+    await m.answer("❗ Bu turdagi xabar qabul qilinmaydi. Fayl, audio, video yoki havola yuboring.",
+                   reply_markup=MEDIA_DONE_KB)
+
+
+@router.callback_query(NewTask.media, F.data == "nt_media_done")
+async def task_media_done(cb: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    media = data.get("media", [])
+    if data["type"] == "listening" and not media:
+        await cb.answer("Listening uchun kamida bitta audio, video yoki havola kerak.", show_alert=True)
+        return
+    if data["type"] == "reading" and not media and all(p.strip() == "-" for p in data["content"]):
+        await cb.answer("Reading uchun matn yoki fayl kerak. Fayl yuboring.", show_alert=True)
+        return
+    await cb.answer()
+    await ask_questions(cb.message, state)
 
 
 @router.message(NewTask.questions, F.text)
@@ -508,6 +587,7 @@ async def publish(event, state: FSMContext, target, group, student_ids):
         t, data["title"], "\n\n".join(data["content"]), event.from_user.id, max_score,
         questions=questions, audio_file_id=data.get("audio_file_id"), audio_kind=data.get("audio_kind"),
         image_file_id=data.get("image_file_id"), image_kind=data.get("image_kind", "photo"),
+        media=data.get("media") or None,
         target_type=target, target_group_id=group["id"] if group else None, target_student_ids=student_ids)
     await state.clear()
     a = db.get_assignment(aid)

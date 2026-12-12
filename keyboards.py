@@ -53,6 +53,12 @@ def ik(*rows):
         [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows])
 
 
+def url_kb(rows):
+    """[[("Matn", "https://...")]] -> havola tugmalari"""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=t, url=u) for t, u in row] for row in rows])
+
+
 def groups_kb(groups, prefix):
     return ik(*[[(g["name"], f"{prefix}:{g['id']}")] for g in groups])
 
