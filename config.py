@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "data" / "bis_english.db"
 
 
 def _load_env_file():
@@ -20,6 +19,9 @@ def _load_env_file():
 
 
 _load_env_file()
+
+# Railway'da Volume ulansa: DB_PATH=/data/bis_english.db deb Variables'ga yozing
+DB_PATH = Path(os.environ.get("DB_PATH") or (BASE_DIR / "data" / "bis_english.db"))
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 TEACHER_IDS = {
