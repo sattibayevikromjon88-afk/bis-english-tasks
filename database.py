@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS submissions(
     text_answer TEXT,
     voice_file_id TEXT,
     answers_json TEXT,
+    answer_file_id TEXT,
+    answer_kind TEXT,
     status TEXT NOT NULL DEFAULT 'submitted',
     submitted_at TEXT NOT NULL,
     UNIQUE(assignment_id, student_id)
@@ -112,6 +114,10 @@ def init_db():
             for col in ("image_file_id", "image_kind", "media_json"):  # eski bazani yangilash
                 if col not in cols:
                     conn.execute(f"ALTER TABLE assignments ADD COLUMN {col} TEXT")
+            scols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
+            for col in ("answer_file_id", "answer_kind"):
+                if col not in scols:
+                    conn.execute(f"ALTER TABLE submissions ADD COLUMN {col} TEXT")
     if not q("SELECT id FROM groups LIMIT 1", one=True):
         x("INSERT INTO groups(name, created_at) VALUES(?,?)", ("Umumiy", now()))
 
@@ -283,14 +289,14 @@ def get_submission_full(sub_id):
 
 
 def create_submission(assignment_id, student_id, text_answer=None, voice_file_id=None,
-                      answers=None, status="submitted"):
+                      answers=None, status="submitted", answer_file_id=None, answer_kind=None):
     """Takroriy yuborishda ValueError ko'taradi."""
     try:
         return x(
             "INSERT INTO submissions(assignment_id,student_id,text_answer,voice_file_id,answers_json,"
-            "status,submitted_at) VALUES(?,?,?,?,?,?,?)",
+            "answer_file_id,answer_kind,status,submitted_at) VALUES(?,?,?,?,?,?,?,?,?)",
             (assignment_id, student_id, text_answer, voice_file_id,
-             json.dumps(answers) if answers is not None else None, status, now()))
+             json.dumps(answers) if answers is not None else None, answer_file_id, answer_kind, status, now()))
     except sqlite3.IntegrityError:
         raise ValueError("Bu topshiriq allaqachon topshirilgan")
 
@@ -319,7 +325,7 @@ def get_feedback(sub_id):
 def ungraded_submissions():
     return q("SELECT s.id, a.type, a.title, st.full_name FROM submissions s "
              "JOIN assignments a ON a.id=s.assignment_id JOIN students st ON st.id=s.student_id "
-             "WHERE s.status='submitted' AND a.type IN ('speaking','writing') "
+             "WHERE s.status='submitted' "
              "ORDER BY s.id LIMIT 40")
 
 

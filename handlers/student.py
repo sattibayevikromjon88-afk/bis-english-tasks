@@ -139,10 +139,10 @@ async def open_assignment(cb: CallbackQuery, state: FSMContext):
 
     if sub:
         text = head + "\n\n" + result_text(a, sub)
-        if t == "writing" and sub["text_answer"]:
+        if t in ("writing", "reading", "listening") and sub["text_answer"]:
             text += f"\n\n📝 <b>Sizning javobingiz:</b>\n{esc(sub['text_answer'][:3000])}"
         markup = None
-        if t in ("reading", "listening"):
+        if t in ("reading", "listening") and a["questions_json"]:
             markup = kb.ik([("🔍 Xatolarni ko'rish", f"rev:{sub['id']}")])
         await answer_long(cb.message, text, reply_markup=markup)
         return
@@ -158,21 +158,84 @@ async def open_assignment(cb: CallbackQuery, state: FSMContext):
             "\n\n📏 Kamida 250 so'z yozing, vaqt: 40 daqiqa." if title.startswith("task 2") else "")
         await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}{words}",
                           reply_markup=kb.ik([("✍️ Javob yozish", f"wr:{a['id']}")]))
-    elif t == "reading":
+    elif t in ("reading", "listening"):
         has_text = a["content"] and a["content"].strip() != "-"
-        await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}" if has_text else head)
-        await send_media(cb.message, a)
-        n = len(json.loads(a["questions_json"]))
-        await cb.message.answer(f"❓ Savollar soni: {n}. Matnni o'qib bo'lgach boshlang.",
-                                reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
-    elif t == "listening":
-        await cb.message.answer(head)
-        await send_media(cb.message, a)
-        if a["content"] and a["content"].strip() != "-":
-            await cb.message.answer(esc(a["content"]))
-        n = len(json.loads(a["questions_json"]))
-        await cb.message.answer(f"❓ Savollar soni: {n}. Audioni tinglab bo'lgach boshlang.",
-                                reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
+        if t == "reading":
+            await answer_long(cb.message, f"{head}\n\n{esc(a['content'])}" if has_text else head)
+            await send_media(cb.message, a)
+        else:
+            await cb.message.answer(head)
+            await send_media(cb.message, a)
+            if has_text:
+                await answer_long(cb.message, esc(a["content"]))
+        if a["questions_json"]:  # eski, test savollari bor topshiriqlar
+            n = len(json.loads(a["questions_json"]))
+            await cb.message.answer(f"❓ Savollar soni: {n}.",
+                                    reply_markup=kb.ik([("▶️ Savollarni boshlash", f"qs:{a['id']}")]))
+        else:
+            await cb.message.answer("Bajarib bo'lgach javobingizni o'qituvchiga yuboring 👇",
+                                    reply_markup=kb.ik([("📨 Javob yuborish", f"ans:{a['id']}")]))
+
+
+# ------------------------------------------------------------------ Reading / Listening javobi
+class Answer(StatesGroup):
+    any = State()
+
+
+@router.callback_query(F.data.startswith("ans:"))
+async def answer_start(cb: CallbackQuery, state: FSMContext):
+    student = me(cb)
+    a = db.get_assignment(int(cb.data.split(":")[1]))
+    if not a or a["type"] not in ("reading", "listening") or not db.can_access(student, a):
+        await cb.answer("Topshiriq topilmadi.", show_alert=True)
+        return
+    if db.get_submission(a["id"], student["id"]):
+        await cb.answer("Siz allaqachon topshirgansiz.", show_alert=True)
+        return
+    await cb.answer()
+    await state.set_state(Answer.any)
+    await state.update_data(aid=a["id"])
+    await cb.message.answer("📨 Javobingizni yuboring: <b>matn</b> (masalan <code>1-A, 2-C, 3-True</code>), "
+                            "<b>rasm</b> yoki <b>fayl</b>.\nBekor qilish: /cancel")
+
+
+@router.message(Answer.any, F.text | F.photo | F.document)
+async def answer_receive(m: Message, state: FSMContext):
+    student = me(m)
+    data = await state.get_data()
+    a = db.get_assignment(data["aid"])
+    if not a or not db.can_access(student, a):
+        await state.clear()
+        await m.answer("Topshiriq topilmadi.")
+        return
+    text, fid, kind = None, None, None
+    if m.photo:
+        fid, kind, text = m.photo[-1].file_id, "photo", m.caption
+    elif m.document:
+        fid, kind, text = m.document.file_id, "document", m.caption
+    else:
+        text = m.text.strip()
+        if len(text) < 1:
+            await m.answer("❗ Javob bo'sh. Qayta yuboring.")
+            return
+    try:
+        sid = db.create_submission(a["id"], student["id"], text_answer=(text or "")[:4000] or None,
+                                   answer_file_id=fid, answer_kind=kind)
+    except ValueError as e:
+        await state.clear()
+        await m.answer(str(e))
+        return
+    await state.clear()
+    await m.answer("✅ Javobingiz yuborildi! O'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
+    await notify_teachers(
+        m.bot, f"{kb.ICONS[a['type']]} <b>Yangi {kb.TYPE_NAMES[a['type']]} javob</b>\n"
+               f"👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
+        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+
+
+@router.message(Answer.any)
+async def answer_wrong(m: Message):
+    await m.answer("❗ Javobni matn, rasm yoki fayl ko'rinishida yuboring.")
 
 
 # ------------------------------------------------------------------ Speaking
@@ -386,9 +449,9 @@ async def result_detail(cb: CallbackQuery):
     t = full["type"]
     text = f"{kb.ICONS[t]} <b>{esc(full['title'])}</b>\n🗓 {full['submitted_at']}\n\n"
     text += result_text(None, full)
-    if t == "writing" and full["text_answer"]:
+    if t in ("writing", "reading", "listening") and full["text_answer"]:
         text += f"\n\n📝 <b>Javobingiz:</b>\n{esc(full['text_answer'][:3000])}"
-    markup = kb.ik([("🔍 Xatolarni ko'rish", f"rev:{full['id']}")]) if t in ("reading", "listening") else None
+    markup = kb.ik([("🔍 Xatolarni ko'rish", f"rev:{full['id']}")]) if full["questions_json"] else None
     await answer_long(cb.message, text, reply_markup=markup)
 
 

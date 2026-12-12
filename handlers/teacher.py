@@ -417,7 +417,7 @@ async def ask_media(message: Message, state: FSMContext, t: str):
     await state.update_data(media=[])
     if t == "listening":
         text = ("🎧 Endi <b>tinglash materialini</b> yuboring:\n"
-                "• audio (mp3) yoki ovozli xabar\n• video (mp4)\n"
+                "• audio (mp3) yoki ovozli xabar\n• video (mp4)\n• rasm\n"
                 "• havola (YouTube va h.k.), masalan <code>https://youtu.be/...</code>\n\n"
                 "Bir nechta yuborishingiz mumkin. Tugatgach <b>✅ Fayllar tayyor</b> ni bosing.")
     else:
@@ -500,7 +500,7 @@ async def task_media_done(cb: CallbackQuery, state: FSMContext):
         await cb.answer("Reading uchun matn yoki fayl kerak. Fayl yuboring.", show_alert=True)
         return
     await cb.answer()
-    await ask_questions(cb.message, state)
+    await ask_target(cb.message, state)
 
 
 @router.message(NewTask.questions, F.text)
@@ -645,9 +645,16 @@ async def check_open(cb: CallbackQuery, state: FSMContext):
                 await cb.message.answer_photo(sub["image_file_id"])
         await answer_long(cb.message, head + f"\n\n❓ <i>{esc(sub['content'][:1500])}</i>\n\n"
                           f"📝 <b>Javob:</b>\n{esc(sub['text_answer'] or '')}")
-    else:
+    elif sub["questions_json"]:  # eski test topshirig'i
         await cb.message.answer(head + f"\n✅ Avto ball: {fmt_score(sub['score'], sub['sc_max'])}")
         return
+    else:
+        await answer_long(cb.message, head + f"\n\n📝 <b>Javob:</b>\n{esc(sub['text_answer'] or '(matnsiz)')}")
+        if sub["answer_file_id"]:
+            if sub["answer_kind"] == "photo":
+                await cb.message.answer_photo(sub["answer_file_id"])
+            else:
+                await cb.message.answer_document(sub["answer_file_id"])
     status = f"Hozirgi ball: {fmt_score(sub['score'], sub['sc_max'])}\n" if sub["score"] is not None else ""
     await cb.message.answer(status + "Baholash uchun tugmani bosing:",
                             reply_markup=kb.ik([("✍️ Baho va izoh berish", f"gr:{sub['id']}")]))
@@ -656,7 +663,7 @@ async def check_open(cb: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith("gr:"))
 async def grade_start(cb: CallbackQuery, state: FSMContext):
     sub = db.get_submission_full(int(cb.data.split(":")[1]))
-    if not sub or sub["type"] not in ("speaking", "writing"):
+    if not sub or sub["questions_json"]:
         await cb.answer("Topilmadi", show_alert=True)
         return
     await cb.answer()
