@@ -329,6 +329,23 @@ def ungraded_submissions():
              "ORDER BY s.id LIMIT 40")
 
 
+def ungraded_counts_by_type():
+    return {r["type"]: r["c"] for r in q(
+        "SELECT a.type, COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+        "WHERE s.status='submitted' GROUP BY a.type")}
+
+
+def ungraded_assignments(type_):
+    return q("SELECT a.id, a.title, COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+             "WHERE s.status='submitted' AND a.type=? GROUP BY a.id ORDER BY a.id DESC LIMIT 40", (type_,))
+
+
+def ungraded_for_assignment(assignment_id):
+    return q("SELECT s.id, a.type, a.title, st.full_name FROM submissions s "
+             "JOIN assignments a ON a.id=s.assignment_id JOIN students st ON st.id=s.student_id "
+             "WHERE s.status='submitted' AND a.id=? ORDER BY st.full_name LIMIT 60", (assignment_id,))
+
+
 def student_results(student_id, limit=30):
     return q("SELECT s.id, s.status, s.submitted_at, a.type, a.title, sc.score, sc.max_score "
              "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
