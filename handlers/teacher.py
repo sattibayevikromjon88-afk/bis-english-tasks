@@ -3,7 +3,7 @@ import json
 import re
 
 from aiogram import Router, F
-from aiogram.filters import BaseFilter
+from aiogram.filters import BaseFilter, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -106,6 +106,20 @@ async def delete_ask(cb: CallbackQuery):
     await cb.answer()
     await cb.message.answer("❓ Rostdan ham o'chirasizmi? O'quvchi botdan chiqariladi (natijalari saqlanadi).",
                             reply_markup=kb.ik([("✅ Ha, o'chirish", f"dely:{sid}"), ("↩️ Yo'q", "noop")]))
+
+
+@router.message(Command("clear_tasks"))
+async def clear_tasks_ask(m: Message):
+    await m.answer("⚠️ Barcha topshiriqlar, o'quvchilar javoblari, baholar va izohlar o'chiriladi. "
+                   "O'quvchilar va guruhlar qoladi. Qaytarib bo'lmaydi. Davom etasizmi?",
+                   reply_markup=kb.ik([("✅ Ha, hammasini o'chirish", "clrtasks"), ("↩️ Yo'q", "noop")]))
+
+
+@router.callback_query(F.data == "clrtasks")
+async def clear_tasks_do(cb: CallbackQuery):
+    db.clear_all_tasks()
+    await cb.answer("Tozalandi")
+    await cb.message.edit_text("🗑 Barcha topshiriqlar va javoblar o'chirildi.")
 
 
 @router.callback_query(F.data == "noop")

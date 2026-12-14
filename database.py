@@ -122,6 +122,14 @@ def init_db():
         x("INSERT INTO groups(name, created_at) VALUES(?,?)", ("Umumiy", now()))
 
 
+def clear_all_tasks():
+    """Barcha topshiriqlar va ularning javoblari, baholari, izohlarini o'chiradi."""
+    with closing(_conn()) as conn:
+        with conn:
+            for t in ("feedback", "scores", "submissions", "assignment_targets", "assignments"):
+                conn.execute(f"DELETE FROM {t}")
+
+
 # ---------- Sozlamalar ----------
 def get_setting(key):
     row = q("SELECT value FROM settings WHERE key=?", (key,), one=True)
