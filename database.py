@@ -330,20 +330,25 @@ def ungraded_submissions():
 
 
 def ungraded_counts_by_type():
-    return {r["type"]: r["c"] for r in q(
-        "SELECT a.type, COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
-        "WHERE s.status='submitted' GROUP BY a.type")}
+    """{tur: (tekshirilmagan, jami)} — javobi bor barcha turlar."""
+    return {r["type"]: (r["u"], r["c"]) for r in q(
+        "SELECT a.type, COUNT(*) c, SUM(s.status='submitted') u FROM submissions s "
+        "JOIN assignments a ON a.id=s.assignment_id GROUP BY a.type")}
 
 
 def ungraded_assignments(type_):
-    return q("SELECT a.id, a.title, COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
-             "WHERE s.status='submitted' AND a.type=? GROUP BY a.id ORDER BY a.id DESC LIMIT 40", (type_,))
+    """Javobi bor topshiriqlar: tekshirilmaganlari bor topshiriqlar yuqorida."""
+    return q("SELECT a.id, a.title, COUNT(*) c, SUM(s.status='submitted') u FROM submissions s "
+             "JOIN assignments a ON a.id=s.assignment_id WHERE a.type=? GROUP BY a.id "
+             "ORDER BY (SUM(s.status='submitted')>0) DESC, a.id DESC LIMIT 40", (type_,))
 
 
 def ungraded_for_assignment(assignment_id):
-    return q("SELECT s.id, a.type, a.title, st.full_name FROM submissions s "
-             "JOIN assignments a ON a.id=s.assignment_id JOIN students st ON st.id=s.student_id "
-             "WHERE s.status='submitted' AND a.id=? ORDER BY st.full_name LIMIT 60", (assignment_id,))
+    """Tekshirilmagan javoblar birinchi, keyin tekshirilganlar (ballari bilan)."""
+    return q("SELECT s.id, s.status, a.type, a.title, st.full_name, sc.score, sc.max_score "
+             "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+             "JOIN students st ON st.id=s.student_id LEFT JOIN scores sc ON sc.submission_id=s.id "
+             "WHERE a.id=? ORDER BY (s.status='submitted') DESC, st.full_name LIMIT 60", (assignment_id,))
 
 
 def student_results(student_id, limit=30):

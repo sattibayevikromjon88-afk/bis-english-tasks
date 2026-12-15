@@ -622,11 +622,15 @@ async def check_list(m: Message, state: FSMContext):
 async def _check_types(msg: Message):
     counts = db.ungraded_counts_by_type()
     if not counts:
-        await msg.answer("📥 Tekshirilmagan javoblar yo'q. 🎉")
+        await msg.answer("📥 Hozircha javoblar yo'q.")
         return
-    buttons = [[(f"{kb.ICONS[t]} {kb.TYPE_NAMES[t]} ({counts[t]})", f"ckt:{t}")]
-               for t in ("speaking", "reading", "listening", "writing") if counts.get(t)]
-    await msg.answer(f"📥 Tekshirilmagan javoblar ({sum(counts.values())}). Turini tanlang:",
+    if not any(u for u, _ in counts.values()):
+        head = "📥 Tekshirilmagan javob yo'q. 🎉 Tekshirilganlarni ko'rish uchun turni tanlang:"
+    else:
+        head = f"📥 Tekshirilmagan javoblar: {sum(u for u, _ in counts.values())}. Turini tanlang:"
+    buttons = [[(f"{kb.ICONS[t]} {kb.TYPE_NAMES[t]} — 🕐 {counts[t][0]} · ✅ {counts[t][1] - counts[t][0]}",
+                 f"ckt:{t}")] for t in ("speaking", "reading", "listening", "writing") if counts.get(t)]
+    await msg.answer(head,
                      reply_markup=kb.ik(*buttons))
 
 
@@ -636,9 +640,10 @@ async def check_type(cb: CallbackQuery):
     rows = db.ungraded_assignments(t)
     await cb.answer()
     if not rows:
-        await cb.message.answer("Bu turda tekshirilmagan javob yo'q.")
+        await cb.message.answer("Bu turda javob yo'q.")
         return
-    buttons = [[(f"{r['title'][:35]} ({r['c']})", f"cka:{r['id']}")] for r in rows]
+    buttons = [[(f"{'🕐' if r['u'] else '✅'} {r['title'][:30]} ({r['u']}/{r['c']})", f"cka:{r['id']}")]
+               for r in rows]
     buttons.append([("⬅️ Orqaga", "ckback")])
     await cb.message.answer(f"{kb.ICONS.get(t, '')} {kb.TYPE_NAMES.get(t, t)} — topshiriqni tanlang:",
                             reply_markup=kb.ik(*buttons))
@@ -655,11 +660,17 @@ async def check_assignment(cb: CallbackQuery):
     rows = db.ungraded_for_assignment(int(cb.data.split(":")[1]))
     await cb.answer()
     if not rows:
-        await cb.message.answer("Bu topshiriqda tekshirilmagan javob qolmadi.")
+        await cb.message.answer("Bu topshiriqda javob yo'q.")
         return
-    buttons = [[(f"👤 {r['full_name']}", f"ck:{r['id']}")] for r in rows]
+    def label(r):
+        if r["status"] == "submitted":
+            return f"🕐 {r['full_name']}"
+        sc = f" — {fmt_score(r['score'], r['max_score'])}" if r["score"] is not None else ""
+        return f"✅ {r['full_name']}{sc}"
+    buttons = [[(label(r), f"ck:{r['id']}")] for r in rows]
     buttons.append([("⬅️ Orqaga", f"ckt:{rows[0]['type']}")])
-    await cb.message.answer(f"📌 {esc(rows[0]['title'])} — tekshirilmagan: {len(rows)}",
+    n = sum(1 for r in rows if r["status"] == "submitted")
+    await cb.message.answer(f"📌 {esc(rows[0]['title'])}\n🕐 tekshirilmagan: {n} · ✅ tekshirilgan: {len(rows) - n}",
                             reply_markup=kb.ik(*buttons))
 
 
