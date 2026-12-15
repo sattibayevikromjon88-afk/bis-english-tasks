@@ -679,9 +679,24 @@ async def check_assignment(cb: CallbackQuery):
     await _show_assignment(cb.message, int(cb.data.split(":")[1]))
 
 
+@router.callback_query(F.data.startswith("ckn:"))
+async def check_open_from_notice(cb: CallbackQuery, state: FSMContext):
+    """Yangi javob xabaridagi tugma: bosilgach '✅ Tekshirildi' bo'lib qoladi."""
+    sid = int(cb.data.split(":")[1])
+    try:
+        await cb.message.edit_reply_markup(reply_markup=kb.ik([("✅ Tekshirildi", f"ckn:{sid}")]))
+    except Exception:
+        pass
+    await _open_submission(cb, sid)
+
+
 @router.callback_query(F.data.startswith("ck:"))
 async def check_open(cb: CallbackQuery, state: FSMContext):
-    sub = db.get_submission_full(int(cb.data.split(":")[1]))
+    await _open_submission(cb, int(cb.data.split(":")[1]))
+
+
+async def _open_submission(cb: CallbackQuery, sid: int):
+    sub = db.get_submission_full(sid)
     if not sub:
         await cb.answer("Topilmadi", show_alert=True)
         return

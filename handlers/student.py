@@ -263,7 +263,7 @@ async def answer_send(cb: CallbackQuery, state: FSMContext):
     await notify_teachers(
         cb.bot, f"{kb.ICONS[a['type']]} <b>Yangi {kb.TYPE_NAMES[a['type']]} javob</b>\n"
                 f"👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
-        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+        kb.ik([("📥 Tekshirish", f"ckn:{sid}")]))
 
 
 # ------------------------------------------------------------------ Speaking
@@ -305,7 +305,7 @@ async def speak_voice(m: Message, state: FSMContext):
     await m.answer("✅ Javobingiz yuborildi! O'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
     await notify_teachers(
         m.bot, f"🎤 <b>Yangi Speaking javob</b>\n👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
-        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+        kb.ik([("📥 Tekshirish", f"ckn:{sid}")]))
 
 
 @router.message(Speak.voice)
@@ -354,7 +354,7 @@ async def write_text(m: Message, state: FSMContext):
     await m.answer(f"✅ Javobingiz yuborildi! ({words} so'z)\nO'qituvchi tekshirgach natijani <b>My Results</b> bo'limida ko'rasiz.")
     await notify_teachers(
         m.bot, f"✍️ <b>Yangi Writing javob</b>\n👤 {esc(student['full_name'])}\n📌 {esc(a['title'])}",
-        kb.ik([("📥 Tekshirish", f"ck:{sid}")]))
+        kb.ik([("📥 Tekshirish", f"ckn:{sid}")]))
 
 
 @router.message(Write.text)
