@@ -118,6 +118,8 @@ def init_db():
             for col in ("answer_file_id", "answer_kind"):
                 if col not in scols:
                     conn.execute(f"ALTER TABLE submissions ADD COLUMN {col} TEXT")
+            if "seen" not in scols:  # o'qituvchi "Tekshirish"ni bosib ochgan javoblar
+                conn.execute("ALTER TABLE submissions ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
     if not q("SELECT id FROM groups LIMIT 1", one=True):
         x("INSERT INTO groups(name, created_at) VALUES(?,?)", ("Umumiy", now()))
 
@@ -332,23 +334,27 @@ def ungraded_submissions():
 def ungraded_counts_by_type():
     """{tur: (tekshirilmagan, jami)} — javobi bor barcha turlar."""
     return {r["type"]: (r["u"], r["c"]) for r in q(
-        "SELECT a.type, COUNT(*) c, SUM(s.status='submitted') u FROM submissions s "
+        "SELECT a.type, COUNT(*) c, SUM(s.status='submitted' AND s.seen=0) u FROM submissions s "
         "JOIN assignments a ON a.id=s.assignment_id GROUP BY a.type")}
 
 
 def ungraded_assignments(type_):
     """Javobi bor topshiriqlar: tekshirilmaganlari bor topshiriqlar yuqorida."""
-    return q("SELECT a.id, a.title, COUNT(*) c, SUM(s.status='submitted') u FROM submissions s "
+    return q("SELECT a.id, a.title, COUNT(*) c, SUM(s.status='submitted' AND s.seen=0) u FROM submissions s "
              "JOIN assignments a ON a.id=s.assignment_id WHERE a.type=? GROUP BY a.id "
-             "ORDER BY (SUM(s.status='submitted')>0) DESC, a.id DESC LIMIT 40", (type_,))
+             "ORDER BY (SUM(s.status='submitted' AND s.seen=0)>0) DESC, a.id DESC LIMIT 40", (type_,))
 
 
 def ungraded_for_assignment(assignment_id):
     """Tekshirilmagan javoblar birinchi, keyin tekshirilganlar (ballari bilan)."""
-    return q("SELECT s.id, s.status, a.type, a.title, st.full_name, sc.score, sc.max_score "
+    return q("SELECT s.id, s.status, s.seen, a.type, a.title, st.full_name, sc.score, sc.max_score "
              "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
              "JOIN students st ON st.id=s.student_id LEFT JOIN scores sc ON sc.submission_id=s.id "
-             "WHERE a.id=? ORDER BY (s.status='submitted') DESC, st.full_name LIMIT 60", (assignment_id,))
+             "WHERE a.id=? ORDER BY (s.status='submitted' AND s.seen=0) DESC, st.full_name LIMIT 60", (assignment_id,))
+
+
+def mark_seen(sub_id):
+    x("UPDATE submissions SET seen=1 WHERE id=?", (sub_id,))
 
 
 def student_results(student_id, limit=30):
@@ -365,7 +371,7 @@ def stats():
         "assignments": {r["type"]: r["c"] for r in q(
             "SELECT type, COUNT(*) c FROM assignments WHERE is_active=1 GROUP BY type")},
         "submissions": q("SELECT COUNT(*) c FROM submissions", one=True)["c"],
-        "to_check": q("SELECT COUNT(*) c FROM submissions WHERE status='submitted'", one=True)["c"],
+        "to_check": q("SELECT COUNT(*) c FROM submissions WHERE status='submitted' AND seen=0", one=True)["c"],
         "avg": {r["type"]: r["avg"] for r in q(
             "SELECT a.type, AVG(sc.score*100.0/sc.max_score) avg FROM scores sc "
             "JOIN submissions s ON s.id=sc.submission_id JOIN assignments a ON a.id=s.assignment_id "

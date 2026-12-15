@@ -662,13 +662,13 @@ async def _show_assignment(msg: Message, assignment_id: int):
         return
 
     def label(r):
-        if r["status"] == "submitted":
+        if r["status"] == "submitted" and not r["seen"]:
             return f"🕐 {r['full_name']}"
         sc = f" — {fmt_score(r['score'], r['max_score'])}" if r["score"] is not None else ""
         return f"✅ {r['full_name']}{sc}"
     buttons = [[(label(r), f"ck:{r['id']}")] for r in rows]
     buttons.append([("⬅️ Orqaga", f"ckt:{rows[0]['type']}")])
-    n = sum(1 for r in rows if r["status"] == "submitted")
+    n = sum(1 for r in rows if r["status"] == "submitted" and not r["seen"])
     await msg.answer(f"📌 {esc(rows[0]['title'])}\n🕐 tekshirilmagan: {n} · ✅ tekshirilgan: {len(rows) - n}",
                      reply_markup=kb.ik(*buttons))
 
@@ -686,6 +686,7 @@ async def check_open(cb: CallbackQuery, state: FSMContext):
         await cb.answer("Topilmadi", show_alert=True)
         return
     await cb.answer()
+    db.mark_seen(sub["id"])  # ochilgach "tekshirildi" (✅) hisoblanadi
     head = (f"{kb.ICONS[sub['type']]} <b>{esc(sub['title'])}</b>\n👤 {esc(sub['full_name'])}\n"
             f"🗓 {sub['submitted_at']}")
     if sub["type"] == "speaking":
