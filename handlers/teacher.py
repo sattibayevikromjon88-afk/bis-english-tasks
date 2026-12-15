@@ -753,7 +753,6 @@ async def grade_comment(m: Message, state: FSMContext):
     db.grade_submission(sub["id"], m.from_user.id, data["score"], 9.0, comment)
     await state.clear()
     await m.answer(f"✅ Baholandi: {sub['full_name']} — {data['score']:g}/9")
-    await _show_assignment(m, sub["assignment_id"])  # yangilangan ro'yxat: ✅ bilan
     if sub["st_tg"]:
         text = (f"✅ <b>Natijangiz tayyor!</b>\n{kb.ICONS[sub['type']]} {esc(sub['title'])}\n"
                 f"Ball: <b>{data['score']:g}/9</b>")
