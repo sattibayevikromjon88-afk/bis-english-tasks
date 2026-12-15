@@ -616,25 +616,96 @@ async def publish(event, state: FSMContext, target, group, student_ids):
 @router.message(F.text == kb.T_CHECK)
 async def check_list(m: Message, state: FSMContext):
     await state.clear()
-    rows = db.ungraded_submissions()
-    if not rows:
-        await m.answer("📥 Tekshirilmagan javoblar yo'q. 🎉")
+    await _check_types(m)
+
+
+async def _check_types(msg: Message):
+    counts = db.ungraded_counts_by_type()
+    if not counts:
+        await msg.answer("📥 Hozircha javoblar yo'q.")
         return
-    buttons = [[(f"{kb.ICONS[r['type']]} {r['full_name']} — {r['title'][:25]}", f"ck:{r['id']}")] for r in rows]
-    await m.answer(f"📥 Tekshirilmagan javoblar ({len(rows)}):", reply_markup=kb.ik(*buttons))
+    if not any(u for u, _ in counts.values()):
+        head = "📥 Tekshirilmagan javob yo'q. 🎉 Tekshirilganlarni ko'rish uchun turni tanlang:"
+    else:
+        head = f"📥 Tekshirilmagan javoblar: {sum(u for u, _ in counts.values())}. Turini tanlang:"
+    buttons = [[(f"{kb.ICONS[t]} {kb.TYPE_NAMES[t]} — 🕐 {counts[t][0]} · ✅ {counts[t][1] - counts[t][0]}",
+                 f"ckt:{t}")] for t in ("speaking", "reading", "listening", "writing") if counts.get(t)]
+    await msg.answer(head,
+                     reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data.startswith("ckt:"))
+async def check_type(cb: CallbackQuery):
+    t = cb.data.split(":")[1]
+    rows = db.ungraded_assignments(t)
+    await cb.answer()
+    if not rows:
+        await cb.message.answer("Bu turda javob yo'q.")
+        return
+    buttons = [[(f"{'🕐' if r['u'] else '✅'} {r['title'][:30]} ({r['u']}/{r['c']})", f"cka:{r['id']}")]
+               for r in rows]
+    buttons.append([("⬅️ Orqaga", "ckback")])
+    await cb.message.answer(f"{kb.ICONS.get(t, '')} {kb.TYPE_NAMES.get(t, t)} — topshiriqni tanlang:",
+                            reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data == "ckback")
+async def check_back(cb: CallbackQuery):
+    await cb.answer()
+    await _check_types(cb.message)
+
+
+async def _show_assignment(msg: Message, assignment_id: int):
+    rows = db.ungraded_for_assignment(assignment_id)
+    if not rows:
+        await msg.answer("Bu topshiriqda javob yo'q.")
+        return
+
+    def label(r):
+        if r["status"] == "submitted" and not r["seen"]:
+            return f"🕐 {r['full_name']}"
+        sc = f" — {fmt_score(r['score'], r['max_score'])}" if r["score"] is not None else ""
+        return f"✅ {r['full_name']}{sc}"
+    buttons = [[(label(r), f"ck:{r['id']}")] for r in rows]
+    buttons.append([("⬅️ Orqaga", f"ckt:{rows[0]['type']}")])
+    n = sum(1 for r in rows if r["status"] == "submitted" and not r["seen"])
+    await msg.answer(f"📌 {esc(rows[0]['title'])}\n🕐 tekshirilmagan: {n} · ✅ tekshirilgan: {len(rows) - n}",
+                     reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data.startswith("cka:"))
+async def check_assignment(cb: CallbackQuery):
+    await cb.answer()
+    await _show_assignment(cb.message, int(cb.data.split(":")[1]))
+
+
+@router.callback_query(F.data.startswith("ckn:"))
+async def check_open_from_notice(cb: CallbackQuery, state: FSMContext):
+    """Yangi javob xabaridagi tugma: bosilgach '✅ Tekshirildi' bo'lib qoladi."""
+    sid = int(cb.data.split(":")[1])
+    try:
+        await cb.message.edit_reply_markup(reply_markup=kb.ik([("✅ Tekshirildi", f"ckn:{sid}")]))
+    except Exception:
+        pass
+    await _open_submission(cb, sid)
 
 
 @router.callback_query(F.data.startswith("ck:"))
 async def check_open(cb: CallbackQuery, state: FSMContext):
-    sub = db.get_submission_full(int(cb.data.split(":")[1]))
+    await _open_submission(cb, int(cb.data.split(":")[1]))
+
+
+async def _open_submission(cb: CallbackQuery, sid: int):
+    sub = db.get_submission_full(sid)
     if not sub:
         await cb.answer("Topilmadi", show_alert=True)
         return
     await cb.answer()
+    db.mark_seen(sub["id"])  # ochilgach "tekshirildi" (✅) hisoblanadi
     head = (f"{kb.ICONS[sub['type']]} <b>{esc(sub['title'])}</b>\n👤 {esc(sub['full_name'])}\n"
             f"🗓 {sub['submitted_at']}")
     if sub["type"] == "speaking":
-        await cb.message.answer(head + f"\n\n❓ <i>{esc(sub['content'][:1500])}</i>")
+        await cb.message.answer(head)
         if sub["voice_file_id"]:
             await cb.message.answer_voice(sub["voice_file_id"])
     elif sub["type"] == "writing":
