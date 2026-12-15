@@ -655,13 +655,12 @@ async def check_back(cb: CallbackQuery):
     await _check_types(cb.message)
 
 
-@router.callback_query(F.data.startswith("cka:"))
-async def check_assignment(cb: CallbackQuery):
-    rows = db.ungraded_for_assignment(int(cb.data.split(":")[1]))
-    await cb.answer()
+async def _show_assignment(msg: Message, assignment_id: int):
+    rows = db.ungraded_for_assignment(assignment_id)
     if not rows:
-        await cb.message.answer("Bu topshiriqda javob yo'q.")
+        await msg.answer("Bu topshiriqda javob yo'q.")
         return
+
     def label(r):
         if r["status"] == "submitted":
             return f"🕐 {r['full_name']}"
@@ -670,8 +669,14 @@ async def check_assignment(cb: CallbackQuery):
     buttons = [[(label(r), f"ck:{r['id']}")] for r in rows]
     buttons.append([("⬅️ Orqaga", f"ckt:{rows[0]['type']}")])
     n = sum(1 for r in rows if r["status"] == "submitted")
-    await cb.message.answer(f"📌 {esc(rows[0]['title'])}\n🕐 tekshirilmagan: {n} · ✅ tekshirilgan: {len(rows) - n}",
-                            reply_markup=kb.ik(*buttons))
+    await msg.answer(f"📌 {esc(rows[0]['title'])}\n🕐 tekshirilmagan: {n} · ✅ tekshirilgan: {len(rows) - n}",
+                     reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data.startswith("cka:"))
+async def check_assignment(cb: CallbackQuery):
+    await cb.answer()
+    await _show_assignment(cb.message, int(cb.data.split(":")[1]))
 
 
 @router.callback_query(F.data.startswith("ck:"))
@@ -748,6 +753,7 @@ async def grade_comment(m: Message, state: FSMContext):
     db.grade_submission(sub["id"], m.from_user.id, data["score"], 9.0, comment)
     await state.clear()
     await m.answer(f"✅ Baholandi: {sub['full_name']} — {data['score']:g}/9")
+    await _show_assignment(m, sub["assignment_id"])  # yangilangan ro'yxat: ✅ bilan
     if sub["st_tg"]:
         text = (f"✅ <b>Natijangiz tayyor!</b>\n{kb.ICONS[sub['type']]} {esc(sub['title'])}\n"
                 f"Ball: <b>{data['score']:g}/9</b>")
