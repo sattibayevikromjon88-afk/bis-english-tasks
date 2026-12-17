@@ -28,6 +28,7 @@ T_STATS = "📈 Statistika"
 T_GROUPS = "🗂 Guruhlar"
 T_ANN = "📢 E'lon"
 T_SETUP = "⚙️ Guruh sozlash"
+T_RESULTS = "📊 Natijalar"
 
 CANCEL_TEXT = "❌ Bekor qilish"
 
@@ -44,7 +45,7 @@ def student_menu():
 
 def teacher_menu():
     return _reply([[T_STUDENTS, T_PENDING], [T_ADD, T_TASK], [T_CHECK, T_STATS],
-                   [T_GROUPS, T_ANN], [T_SETUP]])
+                   [T_RESULTS, T_GROUPS], [T_ANN, T_SETUP]])
 
 
 def ik(*rows):

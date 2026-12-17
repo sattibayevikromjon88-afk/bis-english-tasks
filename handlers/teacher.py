@@ -777,6 +777,37 @@ async def grade_comment(m: Message, state: FSMContext):
         await safe_send(m.bot, sub["st_tg"], text)
 
 
+# ================================================================== Natijalar
+@router.message(F.text == kb.T_RESULTS)
+async def results_list(m: Message, state: FSMContext):
+    await state.clear()
+    rows = db.skills_report()
+    if not rows:
+        await m.answer("📊 Hozircha tasdiqlangan o'quvchilar yo'q.")
+        return
+    lines = ["📊 <b>Natijalar</b> (topshirgan/jami topshiriq)\n"]
+    for r in rows:
+        parts = []
+        for sk in db.SKILLS:
+            done, total = r["skills"][sk]
+            parts.append(f"{kb.ICONS[sk]} {done}/{total}")
+        lines.append(f"👤 <b>{esc(r['name'])}</b>\n    " + " · ".join(parts))
+    await answer_long(m, "\n".join(lines))
+    await m.answer("PDF hisobotni yuklab olish:", reply_markup=kb.ik([("📄 PDF yuklab olish", "respdf")]))
+
+
+@router.callback_query(F.data == "respdf")
+async def results_pdf(cb: CallbackQuery):
+    await cb.answer("PDF tayyorlanmoqda…")
+    from datetime import datetime
+    from aiogram.types import BufferedInputFile
+    import report
+    data = report.build_pdf(db.skills_report())
+    await cb.message.answer_document(
+        BufferedInputFile(data, filename=f"natijalar_{datetime.now():%Y-%m-%d}.pdf"),
+        caption="📄 Natijalar: o'quvchi va skill bo'yicha")
+
+
 # ================================================================== Statistika
 @router.message(F.text == kb.T_STATS)
 async def statistics(m: Message, state: FSMContext):

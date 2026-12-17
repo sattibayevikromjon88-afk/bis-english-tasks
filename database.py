@@ -357,6 +357,27 @@ def mark_seen(sub_id):
     x("UPDATE submissions SET seen=1 WHERE id=?", (sub_id,))
 
 
+SKILLS = ("speaking", "reading", "listening", "writing")
+
+
+def skills_report():
+    """Har bir tasdiqlangan o'quvchi uchun har bir skill bo'yicha {skill: (topshirgan, jami)}."""
+    out = []
+    studs = q("SELECT st.*, g.name AS group_name FROM students st LEFT JOIN groups g ON g.id=st.group_id "
+              "WHERE st.status='approved' ORDER BY g.name, st.full_name")
+    for st in studs:
+        skills = {}
+        for t in SKILLS:
+            total = q(f"SELECT COUNT(*) c FROM assignments a WHERE a.type=? AND a.is_active=1 AND {_VISIBLE}",
+                      (t, st["group_id"], st["id"]), one=True)["c"]
+            done = q(f"SELECT COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+                     f"WHERE s.student_id=? AND a.type=? AND a.is_active=1 AND {_VISIBLE}",
+                     (st["id"], t, st["group_id"], st["id"]), one=True)["c"]
+            skills[t] = (done, total)
+        out.append({"name": st["full_name"], "group": st["group_name"] or "—", "skills": skills})
+    return out
+
+
 def student_results(student_id, limit=30):
     return q("SELECT s.id, s.status, s.submitted_at, a.type, a.title, sc.score, sc.max_score "
              "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
