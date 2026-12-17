@@ -18,7 +18,7 @@ def build_pdf(rows) -> bytes:
     pdf.set_font("LS", "B", 16)
     pdf.cell(0, 10, "BIS ENGLISH TASKS - Natijalar", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("LS", "", 9)
-    pdf.cell(0, 6, f"Sana: {datetime.now():%Y-%m-%d %H:%M}   |   Topshirgan / jami topshiriq, (n) - tekshirilmagan",
+    pdf.cell(0, 6, f"Sana: {datetime.now():%Y-%m-%d %H:%M}   |   Topshirgan / jami topshiriq",
              new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
 
@@ -44,7 +44,7 @@ def build_pdf(rows) -> bytes:
         pdf.cell(widths[1], 7, r["name"][:32], border=1)
         pdf.cell(widths[2], 7, str(r["group"])[:16], border=1)
         for w, sk in zip(widths[3:], SKILLS):
-            done, total, unch = r["skills"][sk]
+            done, total = r["skills"][sk]
             if total == 0:
                 pdf.set_fill_color(235, 235, 235)
                 txt = "-"
@@ -57,12 +57,10 @@ def build_pdf(rows) -> bytes:
             else:
                 pdf.set_fill_color(255, 240, 190)
                 txt = f"{done}/{total}"
-            if unch:
-                txt += f" ({unch})"
             pdf.cell(w, 7, txt, border=1, align="C", fill=True)
         pdf.ln()
     pdf.ln(3)
     pdf.set_font("LS", "", 8)
-    pdf.cell(0, 5, "Yashil: hammasi topshirilgan | Sariq: qisman | Qizil: hech narsa | (n): tekshirilmagan javoblar soni",
+    pdf.cell(0, 5, "Yashil: hammasi topshirilgan | Sariq: qisman | Qizil: hech narsa topshirilmagan",
              new_x="LMARGIN", new_y="NEXT")
     return bytes(pdf.output())

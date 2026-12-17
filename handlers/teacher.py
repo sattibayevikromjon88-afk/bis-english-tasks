@@ -785,12 +785,12 @@ async def results_list(m: Message, state: FSMContext):
     if not rows:
         await m.answer("📊 Hozircha tasdiqlangan o'quvchilar yo'q.")
         return
-    lines = ["📊 <b>Natijalar</b> (topshirgan/jami topshiriq; 🕐 — tekshirilmagan)\n"]
+    lines = ["📊 <b>Natijalar</b> (topshirgan/jami topshiriq)\n"]
     for r in rows:
         parts = []
         for sk in db.SKILLS:
-            done, total, unch = r["skills"][sk]
-            parts.append(f"{kb.ICONS[sk]} {done}/{total}" + (f" (🕐{unch})" if unch else ""))
+            done, total = r["skills"][sk]
+            parts.append(f"{kb.ICONS[sk]} {done}/{total}")
         lines.append(f"👤 <b>{esc(r['name'])}</b>\n    " + " · ".join(parts))
     await answer_long(m, "\n".join(lines))
     await m.answer("PDF hisobotni yuklab olish:", reply_markup=kb.ik([("📄 PDF yuklab olish", "respdf")]))

@@ -361,7 +361,7 @@ SKILLS = ("speaking", "reading", "listening", "writing")
 
 
 def skills_report():
-    """Har bir tasdiqlangan o'quvchi uchun har bir skill bo'yicha {skill: (topshirgan, jami, tekshirilmagan)}."""
+    """Har bir tasdiqlangan o'quvchi uchun har bir skill bo'yicha {skill: (topshirgan, jami)}."""
     out = []
     studs = q("SELECT st.*, g.name AS group_name FROM students st LEFT JOIN groups g ON g.id=st.group_id "
               "WHERE st.status='approved' ORDER BY g.name, st.full_name")
@@ -373,11 +373,7 @@ def skills_report():
             done = q(f"SELECT COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
                      f"WHERE s.student_id=? AND a.type=? AND a.is_active=1 AND {_VISIBLE}",
                      (st["id"], t, st["group_id"], st["id"]), one=True)["c"]
-            unchecked = q(f"SELECT COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
-                          f"WHERE s.student_id=? AND a.type=? AND a.is_active=1 AND {_VISIBLE} "
-                          f"AND s.status='submitted' AND s.seen=0",
-                          (st["id"], t, st["group_id"], st["id"]), one=True)["c"]
-            skills[t] = (done, total, unchecked)
+            skills[t] = (done, total)
         out.append({"name": st["full_name"], "group": st["group_name"] or "—", "skills": skills})
     return out
 
