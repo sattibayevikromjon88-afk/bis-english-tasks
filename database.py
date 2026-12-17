@@ -357,29 +357,25 @@ def mark_seen(sub_id):
     x("UPDATE submissions SET seen=1 WHERE id=?", (sub_id,))
 
 
-def assignments_overview(limit=40):
-    """Faol topshiriqlar: nechta o'quvchi topshirgani / jami nechta o'quvchiga yuborilgani."""
+SKILLS = ("speaking", "reading", "listening", "writing")
+
+
+def skills_report():
+    """Har bir tasdiqlangan o'quvchi uchun har bir skill bo'yicha {skill: (topshirgan, jami)}."""
     out = []
-    for a in q("SELECT * FROM assignments WHERE is_active=1 ORDER BY id DESC LIMIT ?", (limit,)):
-        done_ids = {r["student_id"] for r in q(
-            "SELECT student_id FROM submissions WHERE assignment_id=?", (a["id"],))}
-        total = len(done_ids | {r["id"] for r in recipients_for(a)})
-        out.append({"id": a["id"], "type": a["type"], "title": a["title"],
-                    "done": len(done_ids), "total": total})
+    studs = q("SELECT st.*, g.name AS group_name FROM students st LEFT JOIN groups g ON g.id=st.group_id "
+              "WHERE st.status='approved' ORDER BY g.name, st.full_name")
+    for st in studs:
+        skills = {}
+        for t in SKILLS:
+            total = q(f"SELECT COUNT(*) c FROM assignments a WHERE a.type=? AND a.is_active=1 AND {_VISIBLE}",
+                      (t, st["group_id"], st["id"]), one=True)["c"]
+            done = q(f"SELECT COUNT(*) c FROM submissions s JOIN assignments a ON a.id=s.assignment_id "
+                     f"WHERE s.student_id=? AND a.type=? AND a.is_active=1 AND {_VISIBLE}",
+                     (st["id"], t, st["group_id"], st["id"]), one=True)["c"]
+            skills[t] = (done, total)
+        out.append({"name": st["full_name"], "group": st["group_name"] or "—", "skills": skills})
     return out
-
-
-def assignment_report(assignment_id):
-    """(topshiriq, topshirganlar [(ism, status, ball, max)], topshirmaganlar [ism])."""
-    a = get_assignment(assignment_id)
-    if not a:
-        return None
-    subs = q("SELECT st.id sid, st.full_name, s.status, sc.score, sc.max_score FROM submissions s "
-             "JOIN students st ON st.id=s.student_id LEFT JOIN scores sc ON sc.submission_id=s.id "
-             "WHERE s.assignment_id=? ORDER BY st.full_name", (assignment_id,))
-    done_ids = {r["sid"] for r in subs}
-    missing = sorted(r["full_name"] for r in recipients_for(a) if r["id"] not in done_ids)
-    return a, subs, missing
 
 
 def student_results(student_id, limit=30):

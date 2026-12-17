@@ -1,1 +1,2 @@
 aiogram>=3.7
+fpdf2>=2.7
