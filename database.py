@@ -357,6 +357,31 @@ def mark_seen(sub_id):
     x("UPDATE submissions SET seen=1 WHERE id=?", (sub_id,))
 
 
+def assignments_overview(limit=40):
+    """Faol topshiriqlar: nechta o'quvchi topshirgani / jami nechta o'quvchiga yuborilgani."""
+    out = []
+    for a in q("SELECT * FROM assignments WHERE is_active=1 ORDER BY id DESC LIMIT ?", (limit,)):
+        done_ids = {r["student_id"] for r in q(
+            "SELECT student_id FROM submissions WHERE assignment_id=?", (a["id"],))}
+        total = len(done_ids | {r["id"] for r in recipients_for(a)})
+        out.append({"id": a["id"], "type": a["type"], "title": a["title"],
+                    "done": len(done_ids), "total": total})
+    return out
+
+
+def assignment_report(assignment_id):
+    """(topshiriq, topshirganlar [(ism, status, ball, max)], topshirmaganlar [ism])."""
+    a = get_assignment(assignment_id)
+    if not a:
+        return None
+    subs = q("SELECT st.id sid, st.full_name, s.status, sc.score, sc.max_score FROM submissions s "
+             "JOIN students st ON st.id=s.student_id LEFT JOIN scores sc ON sc.submission_id=s.id "
+             "WHERE s.assignment_id=? ORDER BY st.full_name", (assignment_id,))
+    done_ids = {r["sid"] for r in subs}
+    missing = sorted(r["full_name"] for r in recipients_for(a) if r["id"] not in done_ids)
+    return a, subs, missing
+
+
 def student_results(student_id, limit=30):
     return q("SELECT s.id, s.status, s.submitted_at, a.type, a.title, sc.score, sc.max_score "
              "FROM submissions s JOIN assignments a ON a.id=s.assignment_id "

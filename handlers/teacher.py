@@ -777,6 +777,44 @@ async def grade_comment(m: Message, state: FSMContext):
         await safe_send(m.bot, sub["st_tg"], text)
 
 
+# ================================================================== Natijalar
+@router.message(F.text == kb.T_RESULTS)
+async def results_list(m: Message, state: FSMContext):
+    await state.clear()
+    rows = db.assignments_overview()
+    if not rows:
+        await m.answer("📊 Hozircha topshiriqlar yo'q.")
+        return
+    buttons = [[(f"{kb.ICONS[r['type']]} {r['title'][:28]} — {r['done']}/{r['total']}", f"res:{r['id']}")]
+               for r in rows]
+    await m.answer("📊 <b>Natijalar</b>\nTopshiriq — nechta o'quvchi topshirgan / jami o'quvchi.\n"
+                   "Batafsil ko'rish uchun topshiriqni tanlang:", reply_markup=kb.ik(*buttons))
+
+
+@router.callback_query(F.data.startswith("res:"))
+async def results_detail(cb: CallbackQuery):
+    rep = db.assignment_report(int(cb.data.split(":")[1]))
+    await cb.answer()
+    if not rep:
+        await cb.message.answer("Topshiriq topilmadi.")
+        return
+    a, subs, missing = rep
+    lines = [f"{kb.ICONS[a['type']]} <b>{esc(a['title'])}</b>",
+             f"📨 Topshirdi: <b>{len(subs)}/{len(subs) + len(missing)}</b>", ""]
+    if subs:
+        lines.append("✅ <b>Topshirganlar:</b>")
+        for r in subs:
+            if r["score"] is not None:
+                lines.append(f"  • {esc(r['full_name'])} — {fmt_score(r['score'], r['max_score'])}")
+            else:
+                lines.append(f"  • {esc(r['full_name'])} — 🕐 tekshirilmagan")
+        lines.append("")
+    if missing:
+        lines.append("❌ <b>Topshirmaganlar:</b>")
+        lines += [f"  • {esc(n)}" for n in missing]
+    await answer_long(cb.message, "\n".join(lines))
+
+
 # ================================================================== Statistika
 @router.message(F.text == kb.T_STATS)
 async def statistics(m: Message, state: FSMContext):
